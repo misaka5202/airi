@@ -58,7 +58,16 @@ export function PetOverlay() {
   voiceOutRef.current = voiceOut
 
   React.useEffect(() => {
-    saveStore({ open, wake, voiceOut, messages: messages.slice(-HISTORY_CAP) })
+    // A pending bubble means "still streaming". Restoring one after a reload
+    // leaves a spinner that never resolves, so only finished turns persist.
+    saveStore({
+      open,
+      wake,
+      voiceOut,
+      messages: messages
+        .filter(message => !message.pending && message.text.trim() !== '')
+        .slice(-HISTORY_CAP),
+    })
   }, [open, wake, voiceOut, messages])
 
   const refreshState = React.useCallback(() => {
@@ -203,7 +212,10 @@ export function PetOverlay() {
             <div style={{ minWidth: 0 }}>
               <div className="airi-pet-title">AIRI</div>
               <div className="airi-pet-model" title={model?.label ?? ''}>
-                {model?.ok === false ? '模型未就绪' : model?.label ?? '读取模型中…'}
+                {model?.ok === false
+                  ? '模型未就绪'
+                  : model?.label
+                    ?? (model?.model ? `${model.provider ?? 'DSH'} · ${model.model}` : '读取模型中…')}
               </div>
             </div>
             <div className="airi-pet-head-actions">

@@ -494,7 +494,12 @@ window.__ModuleLoader__.load({
       stateRef.current = state;
       voiceOutRef.current = voiceOut;
       React2.useEffect(() => {
-        saveStore({ open, wake, voiceOut, messages: messages.slice(-HISTORY_CAP) });
+        saveStore({
+          open,
+          wake,
+          voiceOut,
+          messages: messages.filter((message) => !message.pending && message.text.trim() !== "").slice(-HISTORY_CAP)
+        });
       }, [open, wake, voiceOut, messages]);
       const refreshState = React2.useCallback(() => {
         fetchPetState().then((next) => {
@@ -607,7 +612,7 @@ window.__ModuleLoader__.load({
         setDraft("");
         void send(value);
       };
-      return /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-root", "data-speaking": speaking ? "true" : "false" }, /* @__PURE__ */ React2.createElement("style", null, petStyles), open && /* @__PURE__ */ React2.createElement("section", { className: "airi-pet-panel", "aria-label": "AIRI \u684C\u5BA0" }, /* @__PURE__ */ React2.createElement("header", { className: "airi-pet-head" }, /* @__PURE__ */ React2.createElement(PetFace, { size: 30, speaking }), /* @__PURE__ */ React2.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-title" }, "AIRI"), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-model", title: model?.label ?? "" }, model?.ok === false ? "\u6A21\u578B\u672A\u5C31\u7EEA" : model?.label ?? "\u8BFB\u53D6\u6A21\u578B\u4E2D\u2026")), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-head-actions" }, /* @__PURE__ */ React2.createElement(
+      return /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-root", "data-speaking": speaking ? "true" : "false" }, /* @__PURE__ */ React2.createElement("style", null, petStyles), open && /* @__PURE__ */ React2.createElement("section", { className: "airi-pet-panel", "aria-label": "AIRI \u684C\u5BA0" }, /* @__PURE__ */ React2.createElement("header", { className: "airi-pet-head" }, /* @__PURE__ */ React2.createElement(PetFace, { size: 30, speaking }), /* @__PURE__ */ React2.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-title" }, "AIRI"), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-model", title: model?.label ?? "" }, model?.ok === false ? "\u6A21\u578B\u672A\u5C31\u7EEA" : model?.label ?? (model?.model ? `${model.provider ?? "DSH"} \xB7 ${model.model}` : "\u8BFB\u53D6\u6A21\u578B\u4E2D\u2026"))), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-head-actions" }, /* @__PURE__ */ React2.createElement(
         "button",
         {
           type: "button",
