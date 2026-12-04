@@ -2008,7 +2008,7 @@ pages:
     categories:
       chat:
         title: 聊天
-        description: 文本生成模型提供商，例如 OpenRouter、OpenAI、Ollama。
+        description: 文本生成模型提供商。默认走 DeepSeek Harness 当前选中的模型，也可以接本地的 Ollama 或 LM Studio。
       vision:
         title: 视觉
         description: 用于理解图像的视觉模型提供商。

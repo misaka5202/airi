@@ -14,7 +14,7 @@ import { getProviderCategory } from './metadata'
  * catalogue, the settings navigation, and every model picker read the same
  * scope, so one entry reaches all of them.
  */
-const CHAT_PROVIDER_IDS = new Set<string>([
+export const CHAT_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
   'dsh',
   'ollama',
   'lm-studio',

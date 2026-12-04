@@ -21,6 +21,7 @@ import StepProviderSelection from './step-provider-selection.vue'
 import StepWelcome from './step-welcome.vue'
 
 import { useAnalytics } from '../../../../composables/use-analytics'
+import { CHAT_PROVIDER_IDS } from '../../../../libs/providers/scope'
 import { useConsciousnessStore } from '../../../../stores/modules/consciousness'
 import { isStepPending, sharedOnboardingSteps, useOnboardingStore } from '../../../../stores/onboarding'
 import { useProviderConfigStore } from '../../../../stores/providers/config'
@@ -53,10 +54,13 @@ const {
 
 // Popular providers for first-time setup
 const popularProviders = computed(() => {
-  const popular = ['openai', 'azure-openai', 'anthropic', 'amazon-bedrock', 'google-generative-ai', 'groq', 'nvidia', 'openrouter-ai', 'ollama', 'deepseek', 'player2', 'openai-compatible']
+  // The stage build trims the catalogue to one allow-list, so the first-run list
+  // follows that list instead of a hardcoded vendor order. An id outside the
+  // list keeps its catalogue position at the end.
+  const order = [...CHAT_PROVIDER_IDS]
   return allChatProvidersMetadata.value
-    .filter(provider => popular.includes(provider.id))
-    .sort((a, b) => popular.indexOf(a.id) - popular.indexOf(b.id))
+    .slice()
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
 })
 
 // Selected provider and form data
