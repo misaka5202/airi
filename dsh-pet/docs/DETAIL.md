@@ -33,3 +33,16 @@ API key.
   in the bridge process, not here.
 - Wake words come from continuous recognition. Background noise can send an
   empty transcript and costs one round trip at most.
+
+## Verified end to end
+
+- `GET /airi-pet/api/v1/models` returns the model that DeepSeek Harness has
+  selected, with no provider settings in the client.
+- `POST /airi-pet/api/v1/chat/completions` answers with the Harness model and
+  reports the real token counts, 84 prompt and 5 completion in one measured
+  call.
+- A streaming request with `stream_options.include_usage` ends with a usage
+  chunk and `[DONE]`.
+- A browser page on another origin reaches both routes once its origin is in
+  `allowedOrigins`, which the bundle answers with a preflight.
+
