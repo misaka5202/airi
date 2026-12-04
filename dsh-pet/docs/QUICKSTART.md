@@ -39,6 +39,19 @@ pnpm install
 pnpm -F @proj-airi/stage-web build
 ```
 
+The bundle answers on its own origin only. When the stage app runs on a
+different origin, such as a dev server on `http://localhost:5173`, list that
+origin in the bundle before starting the app:
+
+```yaml
+plugins:
+  airi-pet:
+    allowedOrigins:
+      - http://localhost:5173
+```
+
+Cross-origin calls fail with `Failed to fetch` until the origin is listed.
+
 Open the built app, then go to **Settings → Providers → DeepSeek Harness** and
 paste `bridgeBaseUrl`. Leave the API key empty when the bridge has no
 `bridgeToken`. The model picker in chat then lists every model the Harness can

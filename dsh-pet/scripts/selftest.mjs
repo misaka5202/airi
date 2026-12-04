@@ -43,7 +43,7 @@ const ctx = {
   },
 }
 
-apply(ctx, { wakeWord: '小爱', persona: '测试人格' })
+apply(ctx, { wakeWord: '小爱', persona: '测试人格', allowedOrigins: ['http://localhost:5173'] })
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://127.0.0.1').pathname
@@ -100,6 +100,17 @@ const voice = await (await post('/airi-pet/api/voice', { text: '你好' })).json
 check('voice bridge answers text', voice.reply === '你好，我是桌宠', JSON.stringify(voice))
 
 const empty = await post('/airi-pet/api/chat', { history: [] })
+const preflight = await fetch(`${base}/airi-pet/api/v1/chat/completions`, {
+  method: 'OPTIONS',
+  headers: { origin: 'http://localhost:5173' },
+})
+check('cross-origin preflight succeeds', preflight.status < 300, String(preflight.status))
+check(
+  'preflight allows the configured origin',
+  preflight.headers.get('access-control-allow-origin') === 'http://localhost:5173',
+  String(preflight.headers.get('access-control-allow-origin')),
+)
+
 check('chat rejects an empty history', empty.status === 400, String(empty.status))
 
 server.close()
