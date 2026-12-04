@@ -57,7 +57,6 @@ const notificationsLabel = computed(() => unread.value > 0
               'transition-colors duration-200 ease-in-out',
               'relative',
             ]"
-            @click="authStore.updateCredits()"
           >
             <!-- Unread Notifications are in this menu. A fixed-size dot keeps the pill width stable. -->
             <Badge
