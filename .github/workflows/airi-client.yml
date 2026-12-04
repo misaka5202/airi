@@ -1,0 +1,60 @@
+name: AIRI client
+
+on:
+  push:
+    branches: [main, dsh-integration]
+    paths:
+      - 'packages/**'
+      - 'apps/stage-web/**'
+      - '.github/workflows/airi-client.yml'
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'apps/stage-web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: airi-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the stage web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The stage app imports workspace packages through their build output, so
+      # the packages build first. Install scripts stay off: no package needs one
+      # for the web target.
+      - name: Installing dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Building workspace packages
+        run: pnpm build:packages
+
+      - name: Building the stage web app
+        run: pnpm -F @proj-airi/stage-web build
+
+      - name: Checking the provider scope
+        run: pnpm -F @proj-airi/stage-ui exec vitest run src/libs/providers --project node
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airi-stage-web
+          path: apps/stage-web/dist
+          if-no-files-found: error
+          retention-days: 14
