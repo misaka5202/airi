@@ -49,9 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           tgz=$(ls airi-dsh-pet-*.tgz)
-          tar -tzf "$tgz" | sort
+          # List once. Reading the archive inside the loop hit SIGPIPE and
+          # reported a false missing file.
+          tar -tzf "$tgz" | sort > "$RUNNER_TEMP/files.txt"
+          cat "$RUNNER_TEMP/files.txt"
           for required in package/index.js package/client.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
-            tar -tzf "$tgz" | grep -qx "$required" || { echo "missing $required"; exit 1; }
+            grep -qx "$required" "$RUNNER_TEMP/files.txt" || { echo "missing $required"; exit 1; }
           done
 
       - uses: actions/upload-artifact@v4
