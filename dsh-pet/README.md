@@ -3,8 +3,8 @@
 AIRI desktop pet as a DeepSeek Harness bundle. The pet talks through the model
 the Harness already selected, so it needs no model configuration.
 
-See [docs/QUICKSTART.md](docs/QUICKSTART.md) for the install path, the stage
-app wiring, and the speaker bridge.
+See [docs/QUICKSTART.md](docs/QUICKSTART.md) for the install path and the stage
+app wiring, and [docs/SPEAKER.md](docs/SPEAKER.md) for a 小爱音箱 or mi-gpt bridge.
 ## Layout
 
 | File | Role |
