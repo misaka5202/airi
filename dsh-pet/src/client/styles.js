@@ -18,6 +18,22 @@ export const petStyles = `
   color: var(--dsw-alias-text-primary, #1f2329);
 }
 .airi-pet-root > * { pointer-events: auto; }
+.airi-pet-orb[data-dragging="true"] { cursor: grabbing; transition: none; }
+
+.airi-pet-idle {
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  border: 1px solid var(--dsw-alias-border-secondary, rgba(15, 23, 42, .1));
+  box-shadow: 0 10px 24px rgba(15, 23, 42, .18);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dsw-alias-text-primary, #1f2329);
+  animation: airi-pet-rise .18s ease-out;
+  cursor: pointer;
+}
+.airi-pet-idle[data-tone="hint"] { color: var(--dsw-alias-text-secondary, #64748b); }
 
 .airi-pet-orb {
   position: relative;

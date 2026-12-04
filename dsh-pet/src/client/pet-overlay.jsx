@@ -44,6 +44,15 @@ export function PetOverlay() {
   const [interim, setInterim] = React.useState('')
   const [state, setState] = React.useState(null)
   const [error, setError] = React.useState('')
+  // Distance from the bottom-right corner. A desktop pet stays where the user
+  // drops it, so the offset persists next to the messages.
+  const [offset, setOffset] = React.useState(() => ({
+    right: Number(booted.current.offset?.right) || 24,
+    bottom: Number(booted.current.offset?.bottom) || 24,
+  }))
+  const [dragging, setDragging] = React.useState(false)
+  const dragRef = React.useRef(null)
+  const [idleHidden, setIdleHidden] = React.useState(false)
 
   const messagesRef = React.useRef(messages)
   const stateRef = React.useRef(state)
@@ -64,11 +73,12 @@ export function PetOverlay() {
       open,
       wake,
       voiceOut,
+      offset,
       messages: messages
         .filter(message => !message.pending && message.text.trim() !== '')
         .slice(-HISTORY_CAP),
     })
-  }, [open, wake, voiceOut, messages])
+  }, [open, wake, voiceOut, messages, offset])
 
   const refreshState = React.useCallback(() => {
     fetchPetState()
@@ -195,6 +205,47 @@ export function PetOverlay() {
   const lastAnswer = [...messages].reverse().find((message) => message.role === 'assistant' && !message.pending)?.text ?? ''
   const hint = interim || lastAnswer || (listening ? '我在听，说「' + (state?.wakeWord ?? '小爱') + '」叫我' : '点我开始聊天')
 
+  // Pointer drag moves the pet around the corner without stealing the click
+  // that opens the panel: the pointer travel decides which one it was.
+  const onOrbPointerDown = (event) => {
+    if (event.button !== 0)
+      return
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      right: offset.right,
+      bottom: offset.bottom,
+      moved: false,
+    }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    setDragging(true)
+  }
+
+  const onOrbPointerMove = (event) => {
+    const drag = dragRef.current
+    if (!drag)
+      return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved && Math.hypot(dx, dy) < 4)
+      return
+    drag.moved = true
+    // 8px keeps the orb inside the viewport on every edge.
+    setOffset({
+      right: Math.max(8, Math.min(globalThis.innerWidth - 120, drag.right - dx)),
+      bottom: Math.max(8, Math.min(globalThis.innerHeight - 120, drag.bottom - dy)),
+    })
+  }
+
+  const onOrbPointerUp = (event) => {
+    const drag = dragRef.current
+    dragRef.current = null
+    setDragging(false)
+    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    if (drag && !drag.moved)
+      setOpen((value) => !value)
+  }
+
   const submit = () => {
     const value = draft
     setDraft('')
@@ -202,7 +253,11 @@ export function PetOverlay() {
   }
 
   return (
-    <div className="airi-pet-root" data-speaking={speaking ? 'true' : 'false'}>
+    <div
+      className="airi-pet-root"
+      data-speaking={speaking ? 'true' : 'false'}
+      style={{ right: `${offset.right}px`, bottom: `${offset.bottom}px` }}
+    >
       <style>{petStyles}</style>
 
       {open && (
@@ -295,14 +350,32 @@ export function PetOverlay() {
         </section>
       )}
 
+      {!open && !idleHidden && (lastAnswer || interim || listening) && (
+        <button
+          type="button"
+          className="airi-pet-idle"
+          data-tone={lastAnswer ? 'answer' : 'hint'}
+          title="展开对话"
+          onClick={() => {
+            setIdleHidden(true)
+            setOpen(true)
+          }}
+        >
+          {interim || lastAnswer || `我在听，说「${state?.wakeWord ?? '小爱'}」叫我`}
+        </button>
+      )}
+
       <button
         type="button"
         className="airi-pet-orb"
         data-busy={busy ? 'true' : 'false'}
         data-listening={listening ? 'true' : 'false'}
-        title={canVoice ? 'AIRI 桌宠（支持语音）' : 'AIRI 桌宠'}
+        data-dragging={dragging ? 'true' : 'false'}
+        title={canVoice ? 'AIRI 桌宠（可拖动，支持语音）' : 'AIRI 桌宠（可拖动）'}
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onPointerDown={onOrbPointerDown}
+        onPointerMove={onOrbPointerMove}
+        onPointerUp={onOrbPointerUp}
       >
         <PetFace size={76} speaking={speaking || busy} />
       </button>
