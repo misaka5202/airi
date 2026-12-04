@@ -46,3 +46,10 @@ API key.
 - A browser page on another origin reaches both routes once its origin is in
   `allowedOrigins`, which the bundle answers with a preflight.
 
+## Mounting
+
+The overlay renders through a portal to `document.body`. A slot container that
+carries a transform or a clip makes a fixed child position against that
+container, so the pet would drift or disappear. The portal keeps it anchored to
+the viewport. A loader without `react-dom` falls back to rendering in place.
+

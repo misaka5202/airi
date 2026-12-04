@@ -1,6 +1,6 @@
 {
   "name": "@airi-dsh/pet",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "AIRI desktop pet for DeepSeek Harness: voice wake, chat overlay, and the Harness model route with no model configuration.",
   "type": "module",
   "license": "MIT",

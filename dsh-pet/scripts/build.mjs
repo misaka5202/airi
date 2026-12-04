@@ -23,7 +23,7 @@ const result = await build({
   format: 'cjs',
   platform: 'browser',
   target: ['chrome110', 'firefox115', 'safari16'],
-  external: ['react'],
+  external: ['react', 'react-dom'],
   jsx: 'transform',
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',

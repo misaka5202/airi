@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
     module.exports = __toCommonJS(index_exports);
 
     // src/client/pet-overlay.jsx
-    var React2 = __toESM(require("react"), 1);
+    var React3 = __toESM(require("react"), 1);
 
     // src/client/face.jsx
     var React = __toESM(require("react"), 1);
@@ -373,6 +373,21 @@ window.__ModuleLoader__.load({
         onDone?.(answer);
     }
 
+    // src/client/portal.jsx
+    var React2 = __toESM(require("react"), 1);
+    var createPortal;
+    try {
+      createPortal = require("react-dom").createPortal;
+    } catch {
+      createPortal = void 0;
+    }
+    function OverlayPortal({ children }) {
+      const [host] = React2.useState(() => typeof document === "object" ? document.body : null);
+      if (!createPortal || !host)
+        return children;
+      return createPortal(children, host);
+    }
+
     // src/client/speech.js
     var RecognitionCtor = () => globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
     function speechSupported() {
@@ -486,37 +501,37 @@ window.__ModuleLoader__.load({
     }
     var newId = () => Math.random().toString(36).slice(2, 10);
     function PetOverlay() {
-      const booted = React2.useRef(loadStore());
-      const [open, setOpen] = React2.useState(booted.current.open !== false);
-      const [messages, setMessages] = React2.useState(() => Array.isArray(booted.current.messages) ? booted.current.messages : []);
-      const [draft, setDraft] = React2.useState("");
-      const [busy, setBusy] = React2.useState(false);
-      const [speaking, setSpeaking] = React2.useState(false);
-      const [wake, setWake] = React2.useState(Boolean(booted.current.wake));
-      const [voiceOut, setVoiceOut] = React2.useState(booted.current.voiceOut !== false);
-      const [listening, setListening] = React2.useState(false);
-      const [interim, setInterim] = React2.useState("");
-      const [state, setState] = React2.useState(null);
-      const [error, setError] = React2.useState("");
-      const [offset, setOffset] = React2.useState(() => ({
+      const booted = React3.useRef(loadStore());
+      const [open, setOpen] = React3.useState(booted.current.open !== false);
+      const [messages, setMessages] = React3.useState(() => Array.isArray(booted.current.messages) ? booted.current.messages : []);
+      const [draft, setDraft] = React3.useState("");
+      const [busy, setBusy] = React3.useState(false);
+      const [speaking, setSpeaking] = React3.useState(false);
+      const [wake, setWake] = React3.useState(Boolean(booted.current.wake));
+      const [voiceOut, setVoiceOut] = React3.useState(booted.current.voiceOut !== false);
+      const [listening, setListening] = React3.useState(false);
+      const [interim, setInterim] = React3.useState("");
+      const [state, setState] = React3.useState(null);
+      const [error, setError] = React3.useState("");
+      const [offset, setOffset] = React3.useState(() => ({
         right: Number(booted.current.offset?.right) || 24,
         bottom: Number(booted.current.offset?.bottom) || 24
       }));
-      const [dragging, setDragging] = React2.useState(false);
-      const dragRef = React2.useRef(null);
-      const [idleHidden, setIdleHidden] = React2.useState(false);
-      const messagesRef = React2.useRef(messages);
-      const stateRef = React2.useRef(state);
-      const awakeRef = React2.useRef(false);
-      const awakeTimer = React2.useRef(0);
-      const voiceOutRef = React2.useRef(voiceOut);
-      const sendRef = React2.useRef(() => {
+      const [dragging, setDragging] = React3.useState(false);
+      const dragRef = React3.useRef(null);
+      const [idleHidden, setIdleHidden] = React3.useState(false);
+      const messagesRef = React3.useRef(messages);
+      const stateRef = React3.useRef(state);
+      const awakeRef = React3.useRef(false);
+      const awakeTimer = React3.useRef(0);
+      const voiceOutRef = React3.useRef(voiceOut);
+      const sendRef = React3.useRef(() => {
       });
-      const logRef = React2.useRef(null);
+      const logRef = React3.useRef(null);
       messagesRef.current = messages;
       stateRef.current = state;
       voiceOutRef.current = voiceOut;
-      React2.useEffect(() => {
+      React3.useEffect(() => {
         saveStore({
           open,
           wake,
@@ -525,30 +540,30 @@ window.__ModuleLoader__.load({
           messages: messages.filter((message) => !message.pending && message.text.trim() !== "").slice(-HISTORY_CAP)
         });
       }, [open, wake, voiceOut, messages, offset]);
-      const refreshState = React2.useCallback(() => {
+      const refreshState = React3.useCallback(() => {
         fetchPetState().then((next) => {
           setState(next);
           setError("");
         }).catch((failure) => setError(failure instanceof Error ? failure.message : String(failure)));
       }, []);
-      React2.useEffect(() => {
+      React3.useEffect(() => {
         refreshState();
         const timer = setInterval(refreshState, 2e4);
         return () => clearInterval(timer);
       }, [refreshState]);
-      React2.useEffect(() => {
+      React3.useEffect(() => {
         const node = logRef.current;
         if (node)
           node.scrollTop = node.scrollHeight;
       }, [messages, open]);
-      const bumpAwake = React2.useCallback(() => {
+      const bumpAwake = React3.useCallback(() => {
         awakeRef.current = true;
         clearTimeout(awakeTimer.current);
         awakeTimer.current = setTimeout(() => {
           awakeRef.current = false;
         }, AWAKE_MS);
       }, []);
-      const send = React2.useCallback(async (raw) => {
+      const send = React3.useCallback(async (raw) => {
         const text = String(raw ?? "").trim();
         if (text === "")
           return;
@@ -589,7 +604,7 @@ window.__ModuleLoader__.load({
         });
       }, []);
       sendRef.current = send;
-      const onRecognized = React2.useCallback((text, isFinal) => {
+      const onRecognized = React3.useCallback((text, isFinal) => {
         if (!isFinal) {
           setInterim(text);
           return;
@@ -611,7 +626,7 @@ window.__ModuleLoader__.load({
         bumpAwake();
         void sendRef.current(text);
       }, [bumpAwake]);
-      React2.useEffect(() => {
+      React3.useEffect(() => {
         if (!wake || !speechSupported()) {
           setListening(false);
           return void 0;
@@ -623,7 +638,7 @@ window.__ModuleLoader__.load({
         });
         return () => session.stop();
       }, [wake, onRecognized]);
-      React2.useEffect(() => () => {
+      React3.useEffect(() => () => {
         clearTimeout(awakeTimer.current);
         stopSpeaking();
       }, []);
@@ -671,15 +686,15 @@ window.__ModuleLoader__.load({
         setDraft("");
         void send(value);
       };
-      return /* @__PURE__ */ React2.createElement(
+      return /* @__PURE__ */ React3.createElement(OverlayPortal, null, /* @__PURE__ */ React3.createElement(
         "div",
         {
           className: "airi-pet-root",
           "data-speaking": speaking ? "true" : "false",
           style: { right: `${offset.right}px`, bottom: `${offset.bottom}px` }
         },
-        /* @__PURE__ */ React2.createElement("style", null, petStyles),
-        open && /* @__PURE__ */ React2.createElement("section", { className: "airi-pet-panel", "aria-label": "AIRI \u684C\u5BA0" }, /* @__PURE__ */ React2.createElement("header", { className: "airi-pet-head" }, /* @__PURE__ */ React2.createElement(PetFace, { size: 30, speaking }), /* @__PURE__ */ React2.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-title" }, "AIRI"), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-model", title: model?.label ?? "" }, model?.ok === false ? "\u6A21\u578B\u672A\u5C31\u7EEA" : model?.label ?? (model?.model ? `${model.provider ?? "DSH"} \xB7 ${model.model}` : "\u8BFB\u53D6\u6A21\u578B\u4E2D\u2026"))), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-head-actions" }, /* @__PURE__ */ React2.createElement(
+        /* @__PURE__ */ React3.createElement("style", null, petStyles),
+        open && /* @__PURE__ */ React3.createElement("section", { className: "airi-pet-panel", "aria-label": "AIRI \u684C\u5BA0" }, /* @__PURE__ */ React3.createElement("header", { className: "airi-pet-head" }, /* @__PURE__ */ React3.createElement(PetFace, { size: 30, speaking }), /* @__PURE__ */ React3.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-title" }, "AIRI"), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-model", title: model?.label ?? "" }, model?.ok === false ? "\u6A21\u578B\u672A\u5C31\u7EEA" : model?.label ?? (model?.model ? `${model.provider ?? "DSH"} \xB7 ${model.model}` : "\u8BFB\u53D6\u6A21\u578B\u4E2D\u2026"))), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-head-actions" }, /* @__PURE__ */ React3.createElement(
           "button",
           {
             type: "button",
@@ -694,7 +709,7 @@ window.__ModuleLoader__.load({
             }
           },
           listening ? "\u25C9" : "\u{1F399}"
-        ), /* @__PURE__ */ React2.createElement(
+        ), /* @__PURE__ */ React3.createElement(
           "button",
           {
             type: "button",
@@ -709,7 +724,7 @@ window.__ModuleLoader__.load({
             }
           },
           voiceOut ? "\u{1F50A}" : "\u{1F507}"
-        ), /* @__PURE__ */ React2.createElement("button", { type: "button", className: "airi-pet-icon", title: "\u6536\u8D77", onClick: () => setOpen(false) }, "\u2715"))), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-stage" }, /* @__PURE__ */ React2.createElement(PetFace, { size: 54, speaking: speaking || busy }), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-bubble" }, hint)), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-log", ref: logRef }, messages.length === 0 && /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-empty" }, "\u5DF2\u63A5\u5165 DeepSeek Harness \u5F53\u524D\u6A21\u578B\uFF0C\u65E0\u9700\u586B\u5199\u4EFB\u4F55 API Key\u3002", wake ? "" : " \u6253\u5F00\u9EA6\u514B\u98CE\u540E\u53EF\u4EE5\u8BED\u97F3\u53EB\u9192\u6211\u3002"), messages.map((message) => /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-row", "data-role": message.role, key: message.id }, /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-msg", "data-pending": message.pending ? "true" : "false" }, message.text || (message.pending ? "\u2026" : ""))))), error !== "" && /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-error" }, error), /* @__PURE__ */ React2.createElement("div", { className: "airi-pet-input" }, /* @__PURE__ */ React2.createElement(
+        ), /* @__PURE__ */ React3.createElement("button", { type: "button", className: "airi-pet-icon", title: "\u6536\u8D77", onClick: () => setOpen(false) }, "\u2715"))), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-stage" }, /* @__PURE__ */ React3.createElement(PetFace, { size: 54, speaking: speaking || busy }), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-bubble" }, hint)), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-log", ref: logRef }, messages.length === 0 && /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-empty" }, "\u5DF2\u63A5\u5165 DeepSeek Harness \u5F53\u524D\u6A21\u578B\uFF0C\u65E0\u9700\u586B\u5199\u4EFB\u4F55 API Key\u3002", wake ? "" : " \u6253\u5F00\u9EA6\u514B\u98CE\u540E\u53EF\u4EE5\u8BED\u97F3\u53EB\u9192\u6211\u3002"), messages.map((message) => /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-row", "data-role": message.role, key: message.id }, /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-msg", "data-pending": message.pending ? "true" : "false" }, message.text || (message.pending ? "\u2026" : ""))))), error !== "" && /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-error" }, error), /* @__PURE__ */ React3.createElement("div", { className: "airi-pet-input" }, /* @__PURE__ */ React3.createElement(
           "textarea",
           {
             value: draft,
@@ -722,8 +737,8 @@ window.__ModuleLoader__.load({
               }
             }
           }
-        ), /* @__PURE__ */ React2.createElement("button", { type: "button", className: "airi-pet-send", disabled: busy || draft.trim() === "", onClick: submit }, busy ? "\u2026" : "\u53D1\u9001"))),
-        !open && !idleHidden && (lastAnswer || interim || listening) && /* @__PURE__ */ React2.createElement(
+        ), /* @__PURE__ */ React3.createElement("button", { type: "button", className: "airi-pet-send", disabled: busy || draft.trim() === "", onClick: submit }, busy ? "\u2026" : "\u53D1\u9001"))),
+        !open && !idleHidden && (lastAnswer || interim || listening) && /* @__PURE__ */ React3.createElement(
           "button",
           {
             type: "button",
@@ -737,7 +752,7 @@ window.__ModuleLoader__.load({
           },
           interim || lastAnswer || `\u6211\u5728\u542C\uFF0C\u8BF4\u300C${state?.wakeWord ?? "\u5C0F\u7231"}\u300D\u53EB\u6211`
         ),
-        /* @__PURE__ */ React2.createElement(
+        /* @__PURE__ */ React3.createElement(
           "button",
           {
             type: "button",
@@ -751,9 +766,9 @@ window.__ModuleLoader__.load({
             onPointerMove: onOrbPointerMove,
             onPointerUp: onOrbPointerUp
           },
-          /* @__PURE__ */ React2.createElement(PetFace, { size: 76, speaking: speaking || busy })
+          /* @__PURE__ */ React3.createElement(PetFace, { size: 76, speaking: speaking || busy })
         )
-      );
+      ));
     }
 
     // src/client/index.jsx

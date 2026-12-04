@@ -2,6 +2,7 @@ import * as React from 'react'
 import { PetFace } from './face.jsx'
 import { petStyles } from './styles.js'
 import { fetchPetState, streamChat } from './api.js'
+import { OverlayPortal } from './portal.jsx'
 import { speak, speechSupported, startDictation, stopSpeaking, synthesisSupported } from './speech.js'
 
 const STORAGE_KEY = 'airi-pet:v1'
@@ -253,11 +254,12 @@ export function PetOverlay() {
   }
 
   return (
-    <div
-      className="airi-pet-root"
-      data-speaking={speaking ? 'true' : 'false'}
-      style={{ right: `${offset.right}px`, bottom: `${offset.bottom}px` }}
-    >
+    <OverlayPortal>
+      <div
+        className="airi-pet-root"
+        data-speaking={speaking ? 'true' : 'false'}
+        style={{ right: `${offset.right}px`, bottom: `${offset.bottom}px` }}
+      >
       <style>{petStyles}</style>
 
       {open && (
@@ -378,7 +380,8 @@ export function PetOverlay() {
         onPointerUp={onOrbPointerUp}
       >
         <PetFace size={76} speaking={speaking || busy} />
-      </button>
-    </div>
+        </button>
+      </div>
+    </OverlayPortal>
   )
 }
