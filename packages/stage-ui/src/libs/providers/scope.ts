@@ -1,5 +1,7 @@
 import type { ProviderDefinition } from './types'
 
+import { getProviderCategory } from './metadata'
+
 /**
  * Chat providers the trimmed stage app offers.
  *
@@ -22,10 +24,17 @@ const CHAT_PROVIDER_IDS = new Set<string>([
 /**
  * Drops cloud chat providers that the Harness bridge replaces.
  *
- * A definition that declares `chat` outside {@link CHAT_PROVIDER_IDS} is the
- * catalogue the trim removes. Every other definition passes through, so the
- * local speech and transcription runtimes keep working.
+ * Category comes from {@link getProviderCategory}, the same function the
+ * catalogue uses to group cards. Reading the task list directly is not enough:
+ * the official provider declares `text-generation`, which that function maps
+ * to `chat`.
+ *
+ * Every non-chat definition passes through, so the local speech and
+ * transcription runtimes keep working.
  */
 export function scopeProviderDefinitions<TConfig>(definitions: readonly ProviderDefinition<TConfig>[]): ProviderDefinition<TConfig>[] {
-  return definitions.filter(definition => !definition.tasks.includes('chat') || CHAT_PROVIDER_IDS.has(definition.id))
+  return definitions.filter((definition) => {
+    const isChat = getProviderCategory(definition.tasks) === 'chat'
+    return !isChat || CHAT_PROVIDER_IDS.has(definition.id)
+  })
 }

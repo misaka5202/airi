@@ -21,12 +21,16 @@ describe('scopeProviderDefinitions', () => {
     expect(scoped.map(entry => entry.id)).toEqual(['ollama', 'lm-studio', 'openai-compatible'])
   })
 
+  it('drops a text-generation provider, which the catalogue groups as chat', () => {
+    expect(scopeProviderDefinitions([definition('official-provider', ['text-generation'])])).toEqual([])
+  })
+
   it('drops cloud chat providers that the Harness bridge replaces', () => {
     const scoped = scopeProviderDefinitions([
       definition('dsh'),
       definition('openai'),
       definition('anthropic'),
-      definition('official-provider'),
+      definition('official-provider', ['text-generation']),
       definition('google-generative-ai'),
     ])
     expect(scoped.map(entry => entry.id)).toEqual(['dsh'])
