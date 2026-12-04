@@ -14,6 +14,7 @@
   },
   "files": [
     "index.js",
+    "openai.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -24,7 +25,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node --check index.js && node --check client.js",
-    "prepack": "npm run build && npm run check"
+    "prepack": "npm run build && npm run check && npm test",
+    "test": "node scripts/selftest.mjs"
   },
   "devDependencies": {
     "esbuild": "0.25.10"

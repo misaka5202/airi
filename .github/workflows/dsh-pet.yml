@@ -39,6 +39,9 @@ jobs:
       - name: Checking bundle syntax
         run: npm run check
 
+      - name: Running host self-test
+        run: npm test
+
       - name: Packing installable tarball
         run: npm pack --silent
 

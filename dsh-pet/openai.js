@@ -1,0 +1,245 @@
+/**
+ * OpenAI-compatible surface over the Harness model layer.
+ *
+ * Any OpenAI client can point at `/airi-pet/api/v1` and use the model this
+ * Harness already selected: the AIRI stage app, a speaker bridge, or a small
+ * script. The translation stays narrow on purpose — text chat only, no tools,
+ * no images — because the pet does not need them and a narrow bridge is easy
+ * to reason about.
+ */
+
+const MAX_BODY_BYTES = 512 * 1024
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('body-too-large'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+      }
+      catch {
+        reject(new Error('invalid-json'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function sendJson(res, status, value, origin) {
+  const body = Buffer.from(JSON.stringify(value), 'utf8')
+  const headers = {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': String(body.byteLength),
+    'cache-control': 'no-store',
+  }
+  if (origin)
+    Object.assign(headers, origin)
+  res.writeHead(status, headers)
+  res.end(body)
+}
+
+/**
+ * Cross-origin headers for a configured allow-list. An empty list keeps the
+ * route same-origin, so a random web page cannot spend the local model.
+ * @param {string[]} allowed
+ */
+export function corsHeaders(req, allowed) {
+  const origin = req.headers.origin
+  if (!origin || !Array.isArray(allowed) || allowed.length === 0)
+    return undefined
+  if (allowed.includes('*'))
+    return { 'access-control-allow-origin': '*' }
+  if (!allowed.includes(origin))
+    return undefined
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    vary: 'origin',
+  }
+}
+
+/** Flatten OpenAI message content into one text block per message. */
+function toMessages(list) {
+  if (!Array.isArray(list))
+    return []
+  const messages = []
+  for (const raw of list) {
+    if (!raw || (raw.role !== 'user' && raw.role !== 'assistant'))
+      continue
+    const text = typeof raw.content === 'string'
+      ? raw.content
+      : Array.isArray(raw.content)
+        ? raw.content
+            .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text)
+            .join('')
+        : ''
+    const trimmed = text.trim()
+    if (trimmed === '')
+      continue
+    messages.push({ role: raw.role, content: [{ type: 'text', text: trimmed.slice(0, 16000) }] })
+  }
+  return messages
+}
+
+/** Collect `system` + `developer` messages into one system prompt. */
+function toSystem(list) {
+  if (!Array.isArray(list))
+    return undefined
+  const parts = []
+  for (const raw of list) {
+    if (!raw || (raw.role !== 'system' && raw.role !== 'developer'))
+      continue
+    const text = typeof raw.content === 'string' ? raw.content : ''
+    if (text.trim() !== '')
+      parts.push(text.trim())
+  }
+  return parts.length > 0 ? parts.join('\n\n') : undefined
+}
+
+const completionId = () => `chatcmpl-${Math.random().toString(36).slice(2, 12)}`
+
+/**
+ * Build the `/v1/chat/completions` handler.
+ * @param {object} deps
+ * @param {() => { llm?: object, error?: string, provider?: string, model?: string }} deps.resolveRoute
+ * @param {string} deps.persona
+ * @param {string[]} deps.allowedOrigins
+ */
+export function createChatCompletions({ resolveRoute, persona, allowedOrigins }) {
+  return async (req, res) => {
+    const cors = corsHeaders(req, allowedOrigins)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors ?? {})
+      res.end()
+      return
+    }
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { error: { message: 'method-not-allowed', type: 'invalid_request_error' } }, cors)
+
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { error: { message: error.message, type: 'invalid_request_error' } }, cors)
+    }
+
+    const messages = toMessages(body.messages)
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user')
+      return sendJson(res, 400, { error: { message: 'last message must be a user message', type: 'invalid_request_error' } }, cors)
+
+    const route = resolveRoute(body.model)
+    if (route.error)
+      return sendJson(res, 503, { error: { message: route.error, type: 'server_error' } }, cors)
+
+    const system = toSystem(body.messages) ?? persona
+    const stream = body.stream === true
+    const id = completionId()
+    const created = Math.floor(Date.now() / 1000)
+
+    if (!stream) {
+      let answer = ''
+      try {
+        for await (const chunk of route.llm.stream({
+          provider: route.provider,
+          model: route.model,
+          system,
+          messages,
+        })) {
+          if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
+            answer += chunk.text
+        }
+      }
+      catch (error) {
+        return sendJson(res, 502, { error: { message: String(error?.message ?? error), type: 'upstream_error' } }, cors)
+      }
+      return sendJson(res, 200, {
+        id,
+        object: 'chat.completion',
+        created,
+        model: route.model,
+        choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      }, cors)
+    }
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+      ...(cors ?? {}),
+    })
+    const frame = (payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+    const delta = (content, finish) => frame({
+      id,
+      object: 'chat.completion.chunk',
+      created,
+      model: route.model,
+      choices: [{ index: 0, delta: content === undefined ? {} : { content }, finish_reason: finish ?? null }],
+    })
+
+    const controller = new AbortController()
+    res.on('close', () => controller.abort())
+
+    try {
+      delta('')
+      for await (const chunk of route.llm.stream({
+        provider: route.provider,
+        model: route.model,
+        system,
+        messages,
+        signal: controller.signal,
+      })) {
+        if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
+          delta(chunk.text)
+      }
+      delta(undefined, 'stop')
+      res.write('data: [DONE]\n\n')
+      res.end()
+    }
+    catch (error) {
+      if (!controller.signal.aborted) {
+        frame({ id, object: 'chat.completion.chunk', created, model: route.model, choices: [], error: { message: String(error?.message ?? error) } })
+        res.write('data: [DONE]\n\n')
+      }
+      res.end()
+    }
+  }
+}
+
+/** Build the `/v1/models` handler, listing only the selected route. */
+export function createModels({ resolveRoute, allowedOrigins }) {
+  return (req, res) => {
+    const cors = corsHeaders(req, allowedOrigins)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors ?? {})
+      res.end()
+      return
+    }
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { error: { message: 'method-not-allowed', type: 'invalid_request_error' } }, cors)
+
+    const route = resolveRoute()
+    if (route.error)
+      return sendJson(res, 503, { error: { message: route.error, type: 'server_error' } }, cors)
+
+    sendJson(res, 200, {
+      object: 'list',
+      data: [{ id: route.model, object: 'model', created: 0, owned_by: route.provider }],
+    }, cors)
+  }
+}

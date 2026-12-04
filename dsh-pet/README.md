@@ -22,7 +22,9 @@ npm run build
 npm run check
 ```
 
-`npm pack` runs both steps and writes `airi-dsh-pet-0.1.0.tgz`.
+`npm pack` runs both steps plus `npm test` and writes `airi-dsh-pet-0.1.0.tgz`.
+`npm test` drives the real handlers against a fake model layer, so it needs no
+profile and no network.
 
 ## Install
 
@@ -37,6 +39,8 @@ then loads the pet overlay on the next page load.
 | `GET /airi-pet/api/models` | none | current route and the provider list |
 | `POST /airi-pet/api/chat` | `{ "history": [{ "role": "user", "text": "..." }] }` | server-sent events with `delta`, `usage`, `done`, `error` |
 | `POST /airi-pet/api/voice` | `{ "text": "..." }` | `{ "reply": "..." }`, loopback only by default |
+| `GET /airi-pet/api/v1/models` | none | OpenAI model list with the selected model |
+| `POST /airi-pet/api/v1/chat/completions` | OpenAI chat body | OpenAI completion, streaming when `stream` is true |
 
 Send `x-airi-pet-token` when the row sets `bridgeToken`.
 

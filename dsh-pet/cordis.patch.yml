@@ -10,3 +10,6 @@
         maxHistory: 20
         # Reject speaker-bridge calls from outside this machine.
         bridgeLoopbackOnly: true
+        # Extra origins allowed to call /airi-pet/api/v1. Empty keeps it
+        # same-origin. Add the stage app origin to use the OpenAI surface.
+        allowedOrigins: []

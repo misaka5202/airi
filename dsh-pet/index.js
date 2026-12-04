@@ -12,6 +12,8 @@
  * @module @airi-dsh/pet
  */
 
+import { createChatCompletions, createModels } from './openai.js'
+
 /** Plugin id, must match the bundle row id in cordis.patch.yml. */
 export const name = 'airi-pet'
 
@@ -41,6 +43,11 @@ const DEFAULT_CONFIG = {
   bridgeToken: '',
   /** Reject non-loopback callers of the speaker bridge. */
   bridgeLoopbackOnly: true,
+  /**
+   * Extra origins allowed to call the OpenAI-compatible surface. Empty keeps
+   * it same-origin, so a random page cannot spend the local model.
+   */
+  allowedOrigins: [],
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -58,6 +65,8 @@ function readConfig(raw) {
     config.bridgeToken = source.bridgeToken.trim()
   if (typeof source.bridgeLoopbackOnly === 'boolean')
     config.bridgeLoopbackOnly = source.bridgeLoopbackOnly
+  if (Array.isArray(source.allowedOrigins))
+    config.allowedOrigins = source.allowedOrigins.filter((item) => typeof item === 'string')
   return config
 }
 
@@ -125,7 +134,7 @@ function toMessages(history, limit) {
 }
 
 /** Read the model the Harness currently uses; never writes host configuration. */
-function currentRoute(harness) {
+function currentRoute(harness, modelOverride) {
   const llm = harness.llm
   if (!llm || typeof llm.stream !== 'function')
     return { error: 'llm-unavailable' }
@@ -138,8 +147,10 @@ function currentRoute(harness) {
     selection = undefined
   }
 
-  if (selection?.provider && selection?.model)
-    return { llm, provider: selection.provider, model: selection.model, source: 'harness' }
+  if (selection?.provider && selection?.model) {
+    const model = typeof modelOverride === 'string' && modelOverride.trim() !== '' ? modelOverride.trim() : selection.model
+    return { llm, provider: selection.provider, model, source: 'harness' }
+  }
 
   // Fallback for a profile whose default-model service knows nothing yet:
   // ask the provider registry for its first entry and first declared model.
@@ -405,4 +416,24 @@ export function apply(ctx, rawConfig) {
       }
     },
   }), 'airi-pet: voice bridge route')
+
+  // OpenAI-compatible surface: any OpenAI client reaches the Harness model
+  // through one base URL, so no client keeps its own provider settings.
+  const openAiDeps = {
+    resolveRoute: (modelOverride) => currentRoute(resolveHarness(), modelOverride),
+    persona: config.persona,
+    allowedOrigins: config.allowedOrigins,
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${ROUTE_BASE}/v1/models`,
+    handler: createModels(openAiDeps),
+  }), 'airi-pet: openai models route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${ROUTE_BASE}/v1/chat/completions`,
+    handler: createChatCompletions(openAiDeps),
+  }), 'airi-pet: openai chat route')
 }
