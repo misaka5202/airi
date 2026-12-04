@@ -311,6 +311,16 @@ export function apply(ctx, rawConfig) {
     return harness
   }
 
+  // The stage app needs the origin of this server, and the port changes between
+  // launches. Look it up once at apply time and announce the full bridge URL.
+  // `webServer` exposes different shapes across Harness builds, so every lookup
+  // is optional and a missing port only shortens the announcement.
+  const announcedPort = ctx.webServer?.port
+    ?? ctx.webServer?.address?.port
+    ?? ctx.webServer?.options?.port
+  const bridgeUrl = `http://127.0.0.1:${announcedPort ?? '<harness port>'}${ROUTE_BASE}/v1/`
+  console.info(`[airi-pet] OpenAI-compatible bridge for the AIRI stage app: ${bridgeUrl}`)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${ROUTE_BASE}/state`,
@@ -318,11 +328,16 @@ export function apply(ctx, rawConfig) {
       if (req.method !== 'GET')
         return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const model = modelSummary(resolveHarness())
+      // The port of the Harness web server changes between launches, so the
+      // state payload carries the exact OpenAI-compatible base URL a stage app
+      // must paste into its `dsh` provider instead of a remembered port.
+      const host = req.headers?.host ?? '127.0.0.1'
       sendJson(res, 200, {
         ok: true,
         wakeWord: config.wakeWord,
         model,
         voice: { bridge: true },
+        bridgeBaseUrl: `http://${host}${ROUTE_BASE}/v1/`,
       })
     },
   }), 'airi-pet: state route')

@@ -69,6 +69,11 @@ const post = (path, body) => fetch(base + path, {
 const state = await (await fetch(`${base}/airi-pet/api/state`)).json()
 check('state reports the harness route', state.model?.model === 'fake-model', JSON.stringify(state.model))
 check('state reports the wake word', state.wakeWord === '小爱')
+check(
+  'state reports the bridge base url',
+  typeof state.bridgeBaseUrl === 'string' && state.bridgeBaseUrl.endsWith('/airi-pet/api/v1/'),
+  state.bridgeBaseUrl,
+)
 
 const chat = await (await post('/airi-pet/api/chat', { history: [{ role: 'user', text: '你好' }] })).text()
 check('chat streams deltas', chat.includes('"type":"delta"'), chat.slice(0, 120))
