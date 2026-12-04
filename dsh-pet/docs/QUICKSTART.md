@@ -65,7 +65,11 @@ model selection, so a second login there would duplicate it.
 
 Say the wake word (default `小爱`). The pet listens through the Web Speech API
 and answers with `speechSynthesis`. When the browser has no recognizer, type
-into the pet input instead. Configure the wake word on the bundle:
+into the pet input instead.
+
+Drag the orb to move the pet away from its corner. The position persists, and
+the panel opens only when the pointer stays within a few pixels. While the panel
+is collapsed, the last answer sits in a bubble above the orb. Configure the wake word on the bundle:
 
 ```yaml
 plugins:
