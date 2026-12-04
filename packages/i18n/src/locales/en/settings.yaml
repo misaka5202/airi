@@ -2556,6 +2556,9 @@ pages:
       featherless:
         description: featherless.ai
         title: Featherless AI
+      dsh:
+        description: The model selected in DeepSeek Harness
+        title: DeepSeek Harness
       lm-studio:
         description: lmstudio.ai
         title: LM Studio

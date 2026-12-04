@@ -2040,6 +2040,9 @@ pages:
         转录（语音转文本）模型服务来源，例如 Whisper.cpp, OpenAI, Azure Speech
     description: LLM，语音合成，语音识别服务来源等
     provider:
+      dsh:
+        description: 直接在 DeepSeek Harness 里用当前选中的模型，无需填写密钥
+        title: DeepSeek Harness
       sherpaw-transcription:
         description: 使用内置或按需加载的模型进行本地语音识别，无需 API 密钥。
         language:

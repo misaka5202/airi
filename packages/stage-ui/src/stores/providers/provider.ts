@@ -23,6 +23,7 @@ import {
   validateProvider as runProviderValidation,
 } from '../../libs/providers'
 import { selectProviderMetadata, selectProvidersMetadata } from '../../libs/providers/metadata'
+import { scopeProviderDefinitions } from '../../libs/providers/scope'
 import { getSchemaDefault } from '../../libs/zod'
 import { useAuthStore } from '../auth'
 import { useProviderConfigStore } from './config'
@@ -131,7 +132,7 @@ export const useProviderStore = defineStore('provider', () => {
     return providerId
   }
 
-  const definedProviders = listDefinedProviders()
+  const definedProviders = scopeProviderDefinitions(listDefinedProviders())
   const providerDefinitions = Object.fromEntries(
     definedProviders.map(definition => [definition.id, definition]),
   ) as Record<string, ProviderDefinition>

@@ -1,7 +1,7 @@
 # AIRI client trim (planned)
 
-Status: planned. Nothing in this document is implemented yet. The shipped
-plugin in this directory is the first half of the work.
+Status: in progress. The `dsh` provider and the provider scope filter are
+implemented. Page deletion and promotion removal are not.
 
 ## Goal
 
@@ -25,6 +25,17 @@ provider definition that points at it:
 
 Because the base URL is the only setting, the stage app needs no key screen,
 no model catalogue download, and no per-provider form.
+
+## Implemented
+
+- `packages/provider-inference/src/providers/local/dsh/index.ts` defines the
+  `dsh` chat provider. It needs one base URL and no key.
+- `packages/stage-ui/src/libs/providers/scope.ts` keeps a named allow-list and
+  filters `listDefinedProviders()` inside the provider store. The catalogue,
+  the settings navigation, and the model pickers read that one list, so the
+  cloud catalogue no longer appears in any of them.
+- i18n keys `settings.pages.providers.provider.dsh.{title,description}` in
+  `en` and `zh-Hans`.
 
 ## Removal list
 
