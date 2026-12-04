@@ -104,6 +104,11 @@ const preflight = await fetch(`${base}/airi-pet/api/v1/chat/completions`, {
   method: 'OPTIONS',
   headers: { origin: 'http://localhost:5173' },
 })
+const usageProbe = await (await post('/airi-pet/api/v1/chat/completions', {
+  messages: [{ role: 'user', content: '你好' }],
+})).json()
+check('completion reports the harness token usage', usageProbe.usage?.prompt_tokens === 3 && usageProbe.usage?.completion_tokens === 4, JSON.stringify(usageProbe.usage))
+
 check('cross-origin preflight succeeds', preflight.status < 300, String(preflight.status))
 check(
   'preflight allows the configured origin',

@@ -118,6 +118,17 @@ const completionId = () => `chatcmpl-${Math.random().toString(36).slice(2, 12)}`
  * @param {string} deps.persona
  * @param {string[]} deps.allowedOrigins
  */
+function toOpenAiUsage(raw) {
+  const input = Number(raw?.inputTokens ?? raw?.promptTokens ?? 0)
+  const output = Number(raw?.outputTokens ?? raw?.completionTokens ?? 0)
+  const total = Number(raw?.totalTokens ?? input + output)
+  return {
+    prompt_tokens: Number.isFinite(input) ? input : 0,
+    completion_tokens: Number.isFinite(output) ? output : 0,
+    total_tokens: Number.isFinite(total) ? total : 0,
+  }
+}
+
 export function createChatCompletions({ resolveRoute, persona, allowedOrigins }) {
   return async (req, res) => {
     const cors = corsHeaders(req, allowedOrigins)
@@ -152,6 +163,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
 
     if (!stream) {
       let answer = ''
+      let usage
       try {
         for await (const chunk of route.llm.stream({
           provider: route.provider,
@@ -161,6 +173,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         })) {
           if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
             answer += chunk.text
+          if (chunk?.type === 'usage')
+            usage = toOpenAiUsage(chunk.usage)
         }
       }
       catch (error) {
@@ -172,7 +186,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         created,
         model: route.model,
         choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        usage: usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
       }, cors)
     }
 
@@ -195,6 +209,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     const controller = new AbortController()
     res.on('close', () => controller.abort())
 
+    let usage
     try {
       delta('')
       for await (const chunk of route.llm.stream({
@@ -206,8 +221,20 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       })) {
         if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
           delta(chunk.text)
+        if (chunk?.type === 'usage')
+          usage = toOpenAiUsage(chunk.usage)
       }
       delta(undefined, 'stop')
+      if (body.stream_options?.include_usage === true && usage) {
+        frame({
+          id,
+          object: 'chat.completion.chunk',
+          created,
+          model: route.model,
+          choices: [],
+          usage,
+        })
+      }
       res.write('data: [DONE]\n\n')
       res.end()
     }
