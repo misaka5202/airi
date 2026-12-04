@@ -1,39 +1,31 @@
 import type { ProviderDefinition } from './types'
 
 /**
- * Provider ids the trimmed stage app offers.
+ * Chat providers the trimmed stage app offers.
  *
  * The DeepSeek Harness bridge owns chat model selection, so the client keeps
- * one chat provider (`dsh`) plus the local runtimes a user controls. Speech
- * and transcription stay because the pet speaks and listens in the browser.
+ * one cloud route (`dsh`) plus the local runtimes a user runs themselves.
+ * Speech, transcription, and vision definitions stay untouched: the pet
+ * listens and speaks through them, and none of them carries a paid catalogue.
  *
- * Add an id here when a build must show another provider. The catalogue, the
- * settings navigation, and every model picker read the same scope.
+ * Add an id here when a build must show another cloud chat provider. The
+ * catalogue, the settings navigation, and every model picker read the same
+ * scope, so one entry reaches all of them.
  */
-const TRIMMED_PROVIDER_IDS = new Set<string>([
-  // Chat: the Harness bridge is the only cloud route.
+const CHAT_PROVIDER_IDS = new Set<string>([
   'dsh',
   'ollama',
   'lm-studio',
   'openai-compatible',
-  // Speech and transcription: local or browser runtimes only.
-  'speech-noop',
-  'browser-web-speech-api',
-  'app-local-audio-speech',
-  'app-local-audio-transcription',
-  'browser-local-audio-speech',
-  'browser-local-audio-transcription',
-  'kokoro-local',
-  'index-tts-vllm',
-  'player2-speech',
 ])
 
 /**
- * Keeps only the providers this build offers.
+ * Drops cloud chat providers that the Harness bridge replaces.
  *
- * Filtering here reaches every consumer at once: the catalogue store, the
- * settings routes that read its metadata, and the model pickers.
+ * A definition that declares `chat` outside {@link CHAT_PROVIDER_IDS} is the
+ * catalogue the trim removes. Every other definition passes through, so the
+ * local speech and transcription runtimes keep working.
  */
 export function scopeProviderDefinitions<TConfig>(definitions: readonly ProviderDefinition<TConfig>[]): ProviderDefinition<TConfig>[] {
-  return definitions.filter(definition => TRIMMED_PROVIDER_IDS.has(definition.id))
+  return definitions.filter(definition => !definition.tasks.includes('chat') || CHAT_PROVIDER_IDS.has(definition.id))
 }

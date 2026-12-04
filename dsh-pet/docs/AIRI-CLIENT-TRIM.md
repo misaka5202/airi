@@ -30,10 +30,12 @@ no model catalogue download, and no per-provider form.
 
 - `packages/provider-inference/src/providers/local/dsh/index.ts` defines the
   `dsh` chat provider. It needs one base URL and no key.
-- `packages/stage-ui/src/libs/providers/scope.ts` keeps a named allow-list and
-  filters `listDefinedProviders()` inside the provider store. The catalogue,
-  the settings navigation, and the model pickers read that one list, so the
-  cloud catalogue no longer appears in any of them.
+- `packages/stage-ui/src/libs/providers/scope.ts` keeps a named allow-list of
+  chat providers. The provider store applies it when it builds the catalogue
+  metadata, which is the surface the settings navigation, the provider page,
+  and every model picker read. Definitions stay registered, so runtime callers
+  and stored configuration keep working. Speech, transcription, and vision
+  definitions pass through untouched.
 - i18n keys `settings.pages.providers.provider.dsh.{title,description}` in
   `en` and `zh-Hans`.
 

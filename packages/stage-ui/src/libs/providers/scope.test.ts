@@ -12,7 +12,16 @@ describe('scopeProviderDefinitions', () => {
     expect(scoped.map(entry => entry.id)).toEqual(['dsh'])
   })
 
-  it('drops cloud providers that the Harness bridge replaces', () => {
+  it('keeps the local chat runtimes', () => {
+    const scoped = scopeProviderDefinitions([
+      definition('ollama'),
+      definition('lm-studio'),
+      definition('openai-compatible'),
+    ])
+    expect(scoped.map(entry => entry.id)).toEqual(['ollama', 'lm-studio', 'openai-compatible'])
+  })
+
+  it('drops cloud chat providers that the Harness bridge replaces', () => {
     const scoped = scopeProviderDefinitions([
       definition('dsh'),
       definition('openai'),
@@ -23,21 +32,27 @@ describe('scopeProviderDefinitions', () => {
     expect(scoped.map(entry => entry.id)).toEqual(['dsh'])
   })
 
-  it('keeps local speech runtimes for the pet voice', () => {
+  it('keeps speech and transcription providers regardless of id', () => {
     const scoped = scopeProviderDefinitions([
       definition('browser-web-speech-api', ['text-to-speech']),
-      definition('kokoro-local', ['text-to-speech']),
       definition('elevenlabs', ['text-to-speech']),
+      definition('sherpaw-transcription', ['automatic-speech-recognition']),
+      definition('openai', ['chat']),
     ])
-    expect(scoped.map(entry => entry.id)).toEqual(['browser-web-speech-api', 'kokoro-local'])
+    expect(scoped.map(entry => entry.id)).toEqual([
+      'browser-web-speech-api',
+      'elevenlabs',
+      'sherpaw-transcription',
+    ])
   })
 
   it('preserves the incoming order', () => {
-    const scoped = scopeProviderDefinitions([definition('ollama'), definition('dsh'), definition('lm-studio')])
+    const scoped = scopeProviderDefinitions([
+      definition('ollama'),
+      definition('dsh'),
+      definition('anthropic'),
+      definition('lm-studio'),
+    ])
     expect(scoped.map(entry => entry.id)).toEqual(['ollama', 'dsh', 'lm-studio'])
-  })
-
-  it('returns an empty list when nothing is allowed', () => {
-    expect(scopeProviderDefinitions([definition('openai')])).toEqual([])
   })
 })

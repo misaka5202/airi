@@ -132,7 +132,7 @@ export const useProviderStore = defineStore('provider', () => {
     return providerId
   }
 
-  const definedProviders = scopeProviderDefinitions(listDefinedProviders())
+  const definedProviders = listDefinedProviders()
   const providerDefinitions = Object.fromEntries(
     definedProviders.map(definition => [definition.id, definition]),
   ) as Record<string, ProviderDefinition>
@@ -150,7 +150,9 @@ export const useProviderStore = defineStore('provider', () => {
   ))
   const providerValidationIntervalMsById = new Map<string, number>()
   const providerMetadataState = useAsyncState(async () => {
-    const metadata = await selectProvidersMetadata(definedProviders, t)
+    // The catalogue is the trim boundary: definitions stay available to
+    // runtime callers, while every UI surface reads this metadata.
+    const metadata = await selectProvidersMetadata(scopeProviderDefinitions(definedProviders), t)
 
     await Promise.all(definedProviders.map(async (definition) => {
       const intervalMs = await getProviderValidationIntervalMs({
