@@ -1,0 +1,58 @@
+name: DSH pet bundle
+
+on:
+  push:
+    branches: [main, dsh-integration]
+    paths:
+      - 'dsh-pet/**'
+      - '.github/workflows/dsh-pet.yml'
+  pull_request:
+    paths:
+      - 'dsh-pet/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the DeepSeek Harness bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dsh-pet
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dsh-pet/package-lock.json
+
+      - name: Install build tools
+        run: npm ci --no-audit --no-fund
+
+      - name: Bundling browser half
+        run: npm run build
+
+      - name: Checking bundle syntax
+        run: npm run check
+
+      - name: Packing installable tarball
+        run: npm pack --silent
+
+      - name: Verifying packaged files
+        run: |
+          set -euo pipefail
+          tgz=$(ls airi-dsh-pet-*.tgz)
+          tar -tzf "$tgz" | sort
+          for required in package/index.js package/client.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
+            tar -tzf "$tgz" | grep -qx "$required" || { echo "missing $required"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airi-dsh-pet
+          path: dsh-pet/airi-dsh-pet-*.tgz
+          if-no-files-found: error

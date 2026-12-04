@@ -1,0 +1,12 @@
+# AIRI desktop pet bundle: inserts the host row that serves /airi-pet/api/*.
+# The client half loads from package.json `dsh.client`.
+- insert:
+    - id: airi-pet
+      name: '@airi-dsh/pet'
+      config:
+        # Wake word matched by the browser speech recognizer.
+        wakeWord: 小爱
+        # Turns kept in the pet conversation before the oldest is dropped.
+        maxHistory: 20
+        # Reject speaker-bridge calls from outside this machine.
+        bridgeLoopbackOnly: true

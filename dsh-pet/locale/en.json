@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AIRI desktop pet",
+    "description": "A floating AIRI pet that chats through the model this Harness already selected. Wake it by voice, dictate, and let it read replies aloud. No provider or API key is configured here.",
+    "detail": "docs/DETAIL.md"
+  }
+}

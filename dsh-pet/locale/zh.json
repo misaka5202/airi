@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AIRI 桌宠",
+    "description": "悬浮在界面里的 AIRI 桌宠，直接用宿主机上已选好的模型聊天。支持语音唤醒、听写和朗读，不需要在这里填任何服务商或 API Key。",
+    "detail": "docs/DETAIL.md"
+  }
+}

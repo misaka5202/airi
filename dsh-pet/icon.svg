@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="AIRI pet">
+  <defs>
+    <linearGradient id="airiPetHair" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd0e8"/>
+      <stop offset="1" stop-color="#4f9cc4"/>
+    </linearGradient>
+  </defs>
+  <path d="M9 13c-1.6-3.2-1-5.9 1.1-6.4 1.9-.5 3.7 1.1 4.8 3.2z" fill="url(#airiPetHair)"/>
+  <path d="M27 13c1.6-3.2 1-5.9-1.1-6.4-1.9-.5-3.7 1.1-4.8 3.2z" fill="url(#airiPetHair)"/>
+  <ellipse cx="18" cy="20.5" rx="10.5" ry="10" fill="#f7c6d8"/>
+  <path d="M7.5 17.6C8.7 12.4 13 9.8 18 9.8s9.3 2.6 10.5 7.8c-2.5-2.4-6.2-3.6-10.5-3.6s-8 1.2-10.5 3.6z" fill="url(#airiPetHair)"/>
+  <ellipse cx="14.2" cy="20.6" rx="1.5" ry="2" fill="#2b3a55"/>
+  <ellipse cx="21.8" cy="20.6" rx="1.5" ry="2" fill="#2b3a55"/>
+  <path d="M16.6 24.6q1.4 1.2 2.8 0" fill="none" stroke="#8a4f66" stroke-width="1.1" stroke-linecap="round"/>
+  <path d="M18 30.5c-2.9 0-5.2-1.2-6-2.9 1.7-1 3.8-1.4 6-1.4s4.3.4 6 1.4c-.8 1.7-3.1 2.9-6 2.9z" fill="#d9e9f5"/>
+</svg>
