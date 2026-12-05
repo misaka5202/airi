@@ -40,7 +40,14 @@ export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
 /** Reported by the panel so a stale module is obvious. */
-const PACKAGE_VERSION = '0.4.0'
+const PACKAGE_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? '0.0.0'
+  }
+  catch {
+    return '0.0.0'
+  }
+})()
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
