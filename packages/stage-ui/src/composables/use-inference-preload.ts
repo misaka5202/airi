@@ -2,18 +2,15 @@
  * Inference model preloading composable.
  *
  * Reads the user's provider configuration and preloads local inference
- * models (Kokoro TTS, Whisper ASR) in the background after a delay.
+ * models in the background after a delay.
  * Only preloads models whose providers are configured and added by the user.
  *
  * Call `triggerPreload()` once during app initialization (e.g. in App.vue
  * onMounted, after stores are initialized).
  */
 
-import { detectWebGPU, getCachedWebGPUCapabilities } from '@proj-airi/stage-shared/webgpu'
+import { detectWebGPU } from '@proj-airi/stage-shared/webgpu'
 
-import { getKokoroAdapter } from '../libs/inference/adapters/kokoro'
-import { useProviderConfigStore } from '../stores/providers/config'
-import { getDefaultKokoroModel, KOKORO_MODELS } from '../workers/kokoro/constants'
 import { useModelPreload } from './use-model-preload'
 
 export interface UseInferencePreloadOptions {
@@ -36,30 +33,12 @@ export function useInferencePreload(options: UseInferencePreloadOptions = {}) {
     // Ensure WebGPU capabilities are cached for downstream use
     await detectWebGPU()
 
-    const providerStore = useProviderConfigStore()
+    // NOTICE:
+    // No local model preloads remain: the speech provider talks to a local
+    // server instead of loading weights in this process.
+    // Removal condition: restore a preload block when a provider loads weights
+    // in the page again.
     const tasks: { modelId: string, loader: (signal: AbortSignal) => Promise<void> }[] = []
-
-    // Check if Kokoro TTS is configured
-    if (providerStore.configuredProviders['kokoro-local']) {
-      const config = providerStore.getProviderConfig('kokoro-local')
-      const capabilities = getCachedWebGPUCapabilities()
-      const hasWebGPU = capabilities?.supported ?? false
-      const fp16Supported = capabilities?.fp16Supported ?? false
-
-      // Determine which model to preload
-      const modelId = (config?.model as string) || getDefaultKokoroModel(hasWebGPU, fp16Supported)
-      const modelDef = KOKORO_MODELS.find(m => m.id === modelId)
-
-      if (modelDef) {
-        tasks.push({
-          modelId: `kokoro-${modelDef.id}`,
-          loader: async (signal) => {
-            const adapter = await getKokoroAdapter()
-            await adapter.loadModel(modelDef.quantization, modelDef.platform, { signal })
-          },
-        })
-      }
-    }
 
     // NOTICE: Whisper preloading is intentionally omitted here.
     // Whisper's model (~800 MB) is too large to preload eagerly —

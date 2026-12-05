@@ -2419,34 +2419,19 @@ pages:
           validation:
             error-missing-api-key: Please enter an API key to test the voice.
         title: ElevenLabs
+      dsh-speech:
+        baseUrlDescription: Address of the local bridge, which forwards to GPT-SoVITS on the same machine.
+        baseUrlLabel: Bridge address
+        description: Local text-to-speech through GPT-SoVITS behind the Harness bridge.
+        modelDescription: The model id the bridge forwards. Keep gpt-sovits unless the bridge maps another name.
+        modelLabel: Model
+        title: Local TTS (GPT-SoVITS)
+        voiceDescription: Voice id from the bridge catalogue. Leave empty to use the voice selected in the bridge panel.
+        voiceLabel: Voice
+        voicePlaceholder: from the bridge catalogue
       kokoro-local:
         description: Local text-to-speech using Kokoro-82M.
         fields:
-          field:
-            model:
-              label: Model Selection
-              description: Smaller models load faster but may have slightly lower quality.
-        models:
-          fp16-webgpu:
-            description: Half precision model using WebGPU - Recommended for devices that support FP16
-          fp32-webgpu:
-            description: >-
-              Full precision model using WebGPU - Recommended for supported
-              devices
-          fp32:
-            description: Full precision model
-          fp16:
-            description: Half precision
-          q8:
-            description: 8-bit quantized
-          q4:
-            description: 4-bit quantized
-          q4f16:
-            description: 4-bit with FP16
-        playground:
-          default-text: Hello! This is a test of the Kokoro text-to-speech system.
-          title: Voice Playground
-        title: Kokoro TTS (Local)
       fireworks:
         description: fireworks.ai
         title: Fireworks.ai

@@ -68,7 +68,7 @@ const providerAttributesById = {
   'google-generative-ai': paidCloud,
   'groq': paidCloud,
   'index-tts-vllm': freeLocal,
-  'kokoro-local': freeLocal,
+  'dsh-speech': freeLocal,
   'lm-studio': freeLocal,
   'microsoft-speech': paidCloud,
   'mimo': paidCloud,

@@ -105,13 +105,13 @@ describe('gpuResourceCoordinator', () => {
     it('should aggregate device-loss events across models', () => {
       const coordinator = createGPUResourceCoordinator(VRAM)
 
-      coordinator.recordDeviceLoss({ modelId: 'kokoro', reason: 'unknown', occurredAt: 100 })
-      coordinator.recordDeviceLoss({ modelId: 'kokoro', reason: 'unknown', occurredAt: 200 })
+      coordinator.recordDeviceLoss({ modelId: 'tts-sample', reason: 'unknown', occurredAt: 100 })
+      coordinator.recordDeviceLoss({ modelId: 'tts-sample', reason: 'unknown', occurredAt: 200 })
       coordinator.recordDeviceLoss({ modelId: 'whisper', reason: 'destroyed', occurredAt: 300 })
 
       const metrics = coordinator.getDeviceLossMetrics()
       expect(metrics.totalCount).toBe(3)
-      expect(metrics.byModel).toEqual({ kokoro: 2, whisper: 1 })
+      expect(metrics.byModel).toEqual({ 'tts-sample': 2, whisper: 1 })
       expect(metrics.lastEvent).toEqual({ modelId: 'whisper', reason: 'destroyed', occurredAt: 300 })
     })
 
@@ -120,7 +120,7 @@ describe('gpuResourceCoordinator', () => {
       const handler = vi.fn()
       coordinator.onDeviceLoss(handler)
 
-      const event = { modelId: 'kokoro', reason: 'unknown' as const, occurredAt: 100 }
+      const event = { modelId: 'tts-sample', reason: 'unknown' as const, occurredAt: 100 }
       coordinator.recordDeviceLoss(event)
 
       expect(handler).toHaveBeenCalledTimes(1)

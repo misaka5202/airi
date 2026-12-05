@@ -113,7 +113,7 @@ export function createWhisperAdapter(workerUrl: string | URL): WhisperAdapter {
   const messageHandlers = new Set<(event: WhisperEvent) => void>()
   const pendingWaiters = new Map<string, PendingWaiter>()
 
-  // NOTICE: Device-loss resilience state. See kokoro.ts for rationale.
+  // NOTICE: Device-loss resilience state, kept after the TTS adapter left.
   let lastManifest: { device: string } | null = null
   let deviceLossCount = 0
 
@@ -303,7 +303,7 @@ export function createWhisperAdapter(workerUrl: string | URL): WhisperAdapter {
     options?: { signal?: AbortSignal },
   ): Promise<void> {
     // NOTICE: Proactive WASM promotion after repeated device-loss events.
-    // See kokoro.ts for rationale. Whisper always requests 'webgpu' from the
+    // Whisper always requests 'webgpu' from the
     // caller today, so we only check the promotion threshold.
     const requestedDevice = deviceLossCount >= DEVICE_LOSS_WASM_THRESHOLD ? 'wasm' : 'webgpu'
     if (requestedDevice === 'wasm') {

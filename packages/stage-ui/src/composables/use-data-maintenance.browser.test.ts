@@ -33,15 +33,6 @@ import { useRecipesStore } from '../stores/recipes'
 import { useVoiceprintStore } from '../stores/voiceprint'
 import { useDataMaintenance } from './use-data-maintenance'
 
-// Keep the model runtime outside this store regression. Voice selection needs no model download.
-vi.mock('../libs/inference/adapters/kokoro', () => ({
-  getKokoroAdapter: async () => ({
-    state: 'ready',
-    loadModel: vi.fn(async () => undefined),
-    getVoices: () => ({ af_heart: { language: 'en-us', name: 'Heart', gender: 'Female' } }),
-  }),
-}))
-
 const cleanups: Array<() => void | Promise<void>> = []
 
 /** Mounts the maintenance composable with real stores and a separate synchronization runtime. */
@@ -206,31 +197,31 @@ it('preserves usable local selections and clears unavailable card overrides (Iss
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
   const speech = useSpeechStore(pinia)
-  await speech.selectProviderModel('kokoro-local', 'fp32', 'af_heart')
+  await speech.selectProviderModel('dsh-speech', 'gpt-sovits', 'sample-voice')
   const hearing = useHearingStore(pinia)
   hearing.activeTranscriptionProvider = 'browser-web-speech-api'
   hearing.activeTranscriptionModel = 'web-speech-api'
   const cards = useAiriCardStore(pinia)
   await cards.initialize()
-  await vi.waitFor(() => expect(useProviderStore(pinia).moduleSpeechProvidersMetadata.some(provider => provider.id === 'kokoro-local')).toBe(true))
+  await vi.waitFor(() => expect(useProviderStore(pinia).moduleSpeechProvidersMetadata.some(provider => provider.id === 'dsh-speech')).toBe(true))
   const explicit = structuredClone(toRaw(cards.activeCard!))
   explicit.extensions.airi.modules.speech = { provider: 'openai-audio-speech', model: 'tts-1', voice_id: 'alloy' }
   const unavailableId = await cards.addCard(explicit, 'duplicate')
 
   await maintenance.resetProvidersSettings()
 
-  expect(speech.activeSpeechProvider).toBe('kokoro-local')
-  expect(speech.activeSpeechModel).toBe('fp32')
-  expect(speech.activeSpeechVoiceId).toBe('af_heart')
+  expect(speech.activeSpeechProvider).toBe('dsh-speech')
+  expect(speech.activeSpeechModel).toBe('gpt-sovits')
+  expect(speech.activeSpeechVoiceId).toBe('sample-voice')
   expect(hearing.activeTranscriptionProvider).toBe('browser-web-speech-api')
   expect(hearing.activeTranscriptionModel).toBe('web-speech-api')
   expect(cards.getCard(unavailableId)?.extensions.airi.modules.speech).toMatchObject({ provider: '', model: '', voice_id: '' })
-  expect(cards.getModules(unavailableId)?.speech).toEqual({ provider: 'kokoro-local', model: 'fp32', voice_id: 'af_heart' })
+  expect(cards.getModules(unavailableId)?.speech).toEqual({ provider: 'dsh-speech', model: 'gpt-sovits', voice_id: 'sample-voice' })
   const snapshot = structuredClone(toRaw(cards.cards))
   await maintenance.resetProvidersSettings()
   await nextTick()
   expect(toRaw(cards.cards)).toEqual(snapshot)
-  expect(speech.activeSpeechVoiceId).toBe('af_heart')
+  expect(speech.activeSpeechVoiceId).toBe('sample-voice')
 })
 
 // https://github.com/moeru-ai/airi/issues/3154

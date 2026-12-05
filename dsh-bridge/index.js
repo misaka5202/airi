@@ -25,7 +25,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
-import { UI_HTML } from './ui.js'
+import { createSpeech } from './speech.js'
+import { createCatalog } from './voices.js'
 
 /** Plugin id, must match the bundle row id in cordis.patch.yml. */
 export const name = 'airi-bridge'
@@ -39,7 +40,7 @@ export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
 /** Reported by the panel so a stale module is obvious. */
-const PACKAGE_VERSION = '0.3.5'
+const PACKAGE_VERSION = '0.4.0'
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -61,6 +62,18 @@ const DEFAULT_CONFIG = {
    * second voice on top of them.
    */
   persona: '',
+  /**
+   * Local text-to-speech backend. AIRI speaks the OpenAI `/audio/speech`
+   * protocol and GPT-SoVITS answers `POST /tts`, so the bridge translates.
+   * `backend: 'off'` disables the route entirely.
+   */
+  tts: {
+    backend: 'gpt-sovits',
+    baseUrl: 'http://127.0.0.1:9880',
+    textLang: 'auto',
+    promptLang: 'auto',
+    timeoutMs: 60000,
+  },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
   /** Shared secret for `POST /voice`. Empty accepts loopback requests. */
@@ -112,6 +125,20 @@ function readConfig(raw) {
     config.model = source.model.trim()
   if (typeof source.stateDir === 'string')
     config.stateDir = source.stateDir.trim()
+  if (source.tts && typeof source.tts === 'object') {
+    const tts = source.tts
+    config.tts = { ...config.tts }
+    if (typeof tts.backend === 'string')
+      config.tts.backend = tts.backend.trim() === 'off' ? 'off' : 'gpt-sovits'
+    if (typeof tts.baseUrl === 'string')
+      config.tts.baseUrl = tts.baseUrl.trim()
+    if (typeof tts.textLang === 'string')
+      config.tts.textLang = tts.textLang.trim() || 'auto'
+    if (typeof tts.promptLang === 'string')
+      config.tts.promptLang = tts.promptLang.trim() || 'auto'
+    if (Number.isFinite(tts.timeoutMs))
+      config.tts.timeoutMs = Math.min(300000, Math.max(5000, Math.trunc(tts.timeoutMs)))
+  }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
     config.airi = { ...config.airi }
@@ -273,7 +300,7 @@ function stateFileOf(config) {
 
 function loadState(config) {
   const file = stateFileOf(config)
-  const empty = { model: config.model, pid: null, airi: null, updatedAt: null }
+  const empty = { model: config.model, pid: null, airi: null, voices: [], currentVoice: '', updatedAt: null }
   try {
     if (!existsSync(file))
       return empty
@@ -282,6 +309,8 @@ function loadState(config) {
       model: typeof parsed?.model === 'string' ? parsed.model : empty.model,
       pid: Number.isInteger(parsed?.pid) ? parsed.pid : null,
       airi: parsed?.airi && typeof parsed.airi === 'object' ? parsed.airi : null,
+      voices: Array.isArray(parsed?.voices) ? parsed.voices : [],
+      currentVoice: typeof parsed?.currentVoice === 'string' ? parsed.currentVoice : '',
       updatedAt: parsed?.updatedAt ?? null,
     }
   }
@@ -752,6 +781,14 @@ export function apply(ctx, rawConfig) {
     return { providers: providers.map((entry) => ({ id: entry?.id ?? null, name: entry?.name ?? entry?.id ?? null })), choices }
   }
 
+  const readSaved = () => saved
+  const writeSaved = (patch) => {
+    saved = saveState(config, { ...saved, ...patch })
+    return saved
+  }
+  const catalog = createCatalog({ readState: readSaved, writeState: writeSaved })
+  const speech = createSpeech({ config, catalog })
+
   const uiState = () => ({
     ok: true,
     version: PACKAGE_VERSION,
@@ -762,31 +799,17 @@ export function apply(ctx, rawConfig) {
     persona: config.persona === '' ? null : config.persona,
     bridgeBaseUrl: `http://${config.host}:${boundPort}/v1/`,
     airi: petStatus(),
+    tts: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, voice: catalog.current()?.id ?? null },
   })
 
-  const sendHtml = (res, status, html) => {
-    const body = Buffer.from(html, 'utf8')
-    res.writeHead(status, {
-      'content-type': 'text/html; charset=utf-8',
-      'content-length': String(body.byteLength),
-      'cache-control': 'no-store',
-    })
-    res.end(body)
-  }
-
-  mount(`${ROUTE_BASE}/ui`, (req, res) => {
-    if (req.method !== 'GET')
-      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
-    sendHtml(res, 200, UI_HTML)
-  })
-
-  mount(`${ROUTE_BASE}/ui/state`, (req, res) => {
+  // The panel is a Harness settings slot, so these routes carry JSON only.
+  mount(`${ROUTE_BASE}/panel/state`, (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     sendJson(res, 200, uiState())
   })
 
-  mount(`${ROUTE_BASE}/ui/model`, async (req, res) => {
+  mount(`${ROUTE_BASE}/panel/model`, async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     let body
@@ -801,7 +824,7 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, uiState())
   })
 
-  mount(`${ROUTE_BASE}/ui/airi`, async (req, res) => {
+  mount(`${ROUTE_BASE}/panel/airi`, async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     let body
@@ -846,6 +869,56 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, uiState())
   })
 
+  mount(`${ROUTE_BASE}/panel/voices`, async (req, res) => {
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let query
+    try {
+      query = new URL(req.url, 'http://127.0.0.1').searchParams
+    }
+    catch {
+      return sendJson(res, 400, { ok: false, error: 'bad-url' })
+    }
+    const source = query.get('source') ?? 'all'
+    if (source !== 'all' && source !== 'local' && source !== 'huggingface')
+      return sendJson(res, 400, { ok: false, error: 'unknown-source' })
+    const items = await catalog.list({ q: query.get('q') ?? '', source })
+    sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, source, items })
+  })
+
+  mount(`${ROUTE_BASE}/panel/voice`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    try {
+      if (typeof body?.id === 'string' && body.id !== '') {
+        catalog.select(body.id)
+      }
+      else if (body?.voice && typeof body.voice === 'object') {
+        catalog.save(body.voice)
+      }
+      else {
+        return sendJson(res, 400, { ok: false, error: 'empty-voice' })
+      }
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+    sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, tts: await speech.health() })
+  })
+
+  mount(`${ROUTE_BASE}/panel/tts`, async (req, res) => {
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    sendJson(res, 200, { ok: true, tts: await speech.health(), config: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, textLang: config.tts.textLang } })
+  })
+
   // OpenAI-compatible surface: any OpenAI client reaches the Harness model
   // through one base URL, so no client keeps its own provider settings.
   const openAiDeps = {
@@ -856,6 +929,21 @@ export function apply(ctx, rawConfig) {
 
   mount(`${ROUTE_BASE}/v1/models`, createModels(openAiDeps))
   mount(`${ROUTE_BASE}/v1/chat/completions`, createChatCompletions(openAiDeps))
+  mount(`${ROUTE_BASE}/v1/audio/speech`, speech.handler)
+
+  mount(`${ROUTE_BASE}/v1/audio/voices`, async (req, res) => {
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let query
+    try {
+      query = new URL(req.url, 'http://127.0.0.1').searchParams
+    }
+    catch {
+      return sendJson(res, 400, { ok: false, error: 'bad-url' })
+    }
+    const items = await catalog.list({ q: query.get('q') ?? '', source: query.get('source') ?? 'all' })
+    sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, items })
+  })
 
   if (config.port <= 0) {
     console.info('[airi-bridge] standalone listener disabled (port 0)')
@@ -871,10 +959,14 @@ export function apply(ctx, rawConfig) {
     ['/models', `${ROUTE_BASE}/models`],
     ['/chat', `${ROUTE_BASE}/chat`],
     ['/state', `${ROUTE_BASE}/state`],
-    ['/ui', `${ROUTE_BASE}/ui`],
-    ['/ui/state', `${ROUTE_BASE}/ui/state`],
-    ['/ui/model', `${ROUTE_BASE}/ui/model`],
-    ['/ui/airi', `${ROUTE_BASE}/ui/airi`],
+    ['/v1/audio/speech', `${ROUTE_BASE}/v1/audio/speech`],
+    ['/v1/audio/voices', `${ROUTE_BASE}/v1/audio/voices`],
+    ['/panel/state', `${ROUTE_BASE}/panel/state`],
+    ['/panel/model', `${ROUTE_BASE}/panel/model`],
+    ['/panel/airi', `${ROUTE_BASE}/panel/airi`],
+    ['/panel/voices', `${ROUTE_BASE}/panel/voices`],
+    ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
+    ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
   ])
 
   const recentRequests = []
@@ -893,11 +985,6 @@ export function apply(ctx, rawConfig) {
     recentRequests.push({ at: new Date().toISOString(), method: req.method, path, origin: req.headers?.origin ?? null })
     if (recentRequests.length > 40)
       recentRequests.splice(0, recentRequests.length - 40)
-
-    // A browser on the bridge port gets the control panel, not raw JSON.
-    if (path === '/' && req.method === 'GET' && String(req.headers?.accept ?? '').includes('text/html')) {
-      return sendHtml(res, 200, UI_HTML)
-    }
 
     if (path === '/' || path === '/health') {
       const model = modelSummary(resolveHarness(), saved.model)
@@ -962,7 +1049,7 @@ export function apply(ctx, rawConfig) {
     server.listen(port, config.host, () => {
       boundPort = server.address()?.port ?? port
       console.info(`[airi-bridge] OpenAI-compatible bridge: http://${config.host}:${boundPort}/v1/`)
-      console.info(`[airi-bridge] control panel: http://${config.host}:${boundPort}/ui`)
+      console.info(`[airi-bridge] control panel lives in the Harness settings, section airi-bridge`)
       describe()
     })
   }

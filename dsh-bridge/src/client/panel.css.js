@@ -11,7 +11,6 @@ export const PANEL_CSS = `
   border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16));
   border-radius: 12px;
   background: var(--dsw-alias-bg-layer-1, transparent);
-  overflow: hidden;
 }
 .airi-tabs {
   display: flex;
@@ -20,12 +19,13 @@ export const PANEL_CSS = `
   padding: 8px 10px 0;
   border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16));
   background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.06));
-  overflow-x: auto;
+  flex-wrap: wrap;
+  border-radius: 12px 12px 0 0;
 }
 .airi-tab {
   position: relative;
   bottom: -1px;
-  max-width: 260px;
+  max-width: 100%;
   padding: 6px 14px;
   font: inherit;
   font-size: 12px;
@@ -102,5 +102,52 @@ export const PANEL_CSS = `
   overflow: auto;
   white-space: pre-wrap;
   color: var(--dsw-alias-label-tertiary, inherit);
+}
+
+.airi-voices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+}
+.airi-voice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.05));
+}
+.airi-voice.is-active {
+  outline: 2px solid var(--dsw-alias-brand-primary, #3b82f6);
+  outline-offset: -2px;
+}
+.airi-voice-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.airi-voice-meta {
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.9));
+  font-size: 11px;
+  white-space: nowrap;
+}
+.airi-log summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+}
+.airi-log-body {
+  max-height: 140px;
+  overflow-y: auto;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.9));
 }
 `

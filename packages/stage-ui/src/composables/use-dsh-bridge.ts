@@ -70,28 +70,31 @@ async function ensureDefaultWakeWord() {
 /** A model id that no transcription provider defines, kept only to repair stored records. */
 const INVALID_TRANSCRIBER_MODEL = 'sherpaw'
 
+/** Speech provider that forwards to the local GPT-SoVITS server through the bridge. */
+const DSH_SPEECH_PROVIDER_ID = 'dsh-speech'
+const DSH_SPEECH_MODEL_ID = 'gpt-sovits'
+const DSH_SPEECH_BASE_URL = 'http://127.0.0.1:5199/airi-pet/api/v1/'
+
 const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
   'settings/hearing/active-provider': 'sherpaw-transcription',
   'settings/hearing/active-model': 'paraformer-zh-en',
-  // Kokoro synthesizes on the device. The first sentence downloads the model and the chosen voice.
+  // Speech runs on a local GPT-SoVITS server that the bridge reaches, so the page
+  // loads no weights and the browser needs no GPU adapter.
   'settings/speech/enabled': 'true',
-  'settings/speech/active-provider': 'kokoro-local',
-  // A WASM quantization: the WebGPU ones need an adapter that a window may not have.
-  'settings/speech/active-model': 'q8',
-  // Kokoro 1.2.1 ships English voices only: any other id fails synthesis outright.
-  'settings/speech/voice': 'af_heart',
+  'settings/speech/active-provider': DSH_SPEECH_PROVIDER_ID,
+  'settings/speech/active-model': DSH_SPEECH_MODEL_ID,
+  'settings/speech/voice': '',
 }
 
 /**
  * Provider rows the audio modules need, written as persisted records.
  *
  * A row carries the config the provider reads, so a model picker has something to resolve.
- * Kokoro defaults to a WASM quantization: the WebGPU one needs a GPU adapter, and a window
- * without one would list no usable model.
+ * The speech row points at the loopback bridge, which forwards to GPT-SoVITS.
  */
 const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
-  'kokoro-local': { config: { model: 'q8', voiceId: 'af_heart' } },
+  [DSH_SPEECH_PROVIDER_ID]: { config: { baseUrl: DSH_SPEECH_BASE_URL, model: DSH_SPEECH_MODEL_ID, voice: '' } },
   'sherpaw-transcription': { config: { model: 'paraformer-zh-en', modelLanguageFilter: 'zh', baseUrl: '' } },
 }
 
@@ -105,8 +108,8 @@ const STALE_PROVIDER_ROWS = ['vision-dsh']
 /**
  * Speak to the pet without a speech provider account.
  *
- * Sherpaw recognizes and Kokoro synthesizes, both on the device, so a fresh install listens
- * and speaks. Existing keys and rows stay untouched.
+ * Sherpaw recognizes on the device and the bridge forwards speech to a local GPT-SoVITS
+ * server, so a fresh install listens and speaks. Existing keys and rows stay untouched.
  */
 export function useDefaultTranscriber() {
   try {
@@ -140,21 +143,19 @@ export function useDefaultTranscriber() {
       rows[id] = { ...current, id, definitionId: id, config: { ...current?.config, ...row.config }, status: 'configured', configuredBy: 'user' }
       changed = true
     }
-    // Kokoro 1.2.1 knows 28 English voices, so a record naming any other id fails synthesis.
-    const kokoroRow = rows['kokoro-local'] as { config?: Record<string, unknown> } | undefined
-    const storedVoice = typeof kokoroRow?.config?.voiceId === 'string' ? kokoroRow.config.voiceId : ''
-    if (kokoroRow && !/^(?:a[fm]|bf|bm)_/u.test(storedVoice)) {
-      kokoroRow.config = { ...kokoroRow.config, voiceId: 'af_heart' }
+    // The on-device engine is gone, so a record naming it has no provider to answer.
+    if ('kokoro-local' in rows) {
+      delete rows['kokoro-local']
       changed = true
     }
-    if (storage.getItem('settings/speech/voice') && !/^(?:a[fm]|bf|bm)_/u.test(storage.getItem('settings/speech/voice') ?? ''))
-      storage.setItem('settings/speech/voice', 'af_heart')
+    if (storage.getItem('settings/speech/active-provider') === 'kokoro-local')
+      storage.setItem('settings/speech/active-provider', DSH_SPEECH_PROVIDER_ID)
     if (changed)
       storage.setItem(PROVIDER_ROWS_KEY, JSON.stringify(rows))
 
     const added = JSON.parse(storage.getItem(ADDED_PROVIDERS_KEY) || '{}') as Record<string, boolean>
     let addedChanged = false
-    for (const id of ['kokoro-local', 'sherpaw-transcription']) {
+    for (const id of [DSH_SPEECH_PROVIDER_ID, 'sherpaw-transcription']) {
       if (!added[id]) {
         added[id] = true
         addedChanged = true

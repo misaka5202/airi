@@ -11,14 +11,12 @@
 
 /** HuggingFace model repository identifiers */
 export const MODEL_IDS = {
-  KOKORO: 'onnx-community/Kokoro-82M-v1.0-ONNX',
   WHISPER: 'onnx-community/whisper-large-v3-turbo',
   BG_REMOVAL: 'Xenova/modnet',
 } as const
 
 /** Short model identifiers used in adapter state tracking and logging */
 export const MODEL_NAMES = {
-  KOKORO: 'kokoro-82m',
   WHISPER: 'whisper-large-v3-turbo',
   BG_REMOVAL: 'modnet',
 } as const
@@ -28,11 +26,6 @@ export const MODEL_NAMES = {
 // ---------------------------------------------------------------------------
 
 export const TIMEOUTS = {
-  /** Kokoro model load timeout */
-  KOKORO_LOAD: 120_000,
-  /** Kokoro audio generation timeout */
-  KOKORO_GENERATE: 120_000,
-
   /** Whisper model load timeout (larger model, allow more time) */
   WHISPER_LOAD: 180_000,
   /** Whisper transcription timeout */

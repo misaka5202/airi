@@ -162,14 +162,11 @@ check(
 const missing = await fetch(`${base}/nope`)
 check('unknown path is a 404', missing.status === 404, String(missing.status))
 
-const panel = await fetch(`${base}/ui`)
-const panelText = await panel.text()
-check('the control panel is served as html', panel.status === 200 && panelText.includes('AIRI bridge'), String(panel.status))
-
-const panelState = await (await fetch(`${base}/ui/state`)).json()
+const panelState = await (await fetch(`${base}/panel/state`)).json()
 check('the panel state lists the model choices', Array.isArray(panelState.models), JSON.stringify(panelState.models ?? null))
+check('the panel state reports the speech backend', typeof panelState.tts?.baseUrl === 'string', JSON.stringify(panelState.tts ?? null))
 
-const pinned = await (await fetch(`${base}/ui/model`, {
+const pinned = await (await fetch(`${base}/panel/model`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ model: 'selftest-model' }),
@@ -179,18 +176,55 @@ check('the panel pins the model it was given', pinned.model === 'selftest-model'
 const forwarded = await (await fetch(`${base}/health`)).json()
 check('the pinned model is the one served', forwarded.model === 'selftest-model', String(forwarded.model))
 
-await fetch(`${base}/ui/model`, {
+await fetch(`${base}/panel/model`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ model: '' }),
 })
 
-const petAction = await (await fetch(`${base}/ui/airi`, {
+const petAction = await (await fetch(`${base}/panel/airi`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ action: 'start' }),
 })).json()
 check('a bridge without a command refuses to start the app', petAction.error === 'airi-command-not-configured', JSON.stringify(petAction.error ?? null))
+
+// Speech: the catalogue answers without a backend, and a request without a
+// voice is a client error rather than a crash.
+const voices = await (await fetch(`${base}/v1/audio/voices`)).json()
+check('the voice catalogue answers', Array.isArray(voices.items), JSON.stringify(voices.items ?? null))
+
+const saved = await (await fetch(`${base}/panel/voice`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ voice: { id: 'selftest-voice', name: 'Selftest', refAudioPath: 'C:/selftest/ref.wav', promptText: '你好', promptLang: 'zh' } }),
+})).json()
+check('a local voice is saved and selected', saved.ok === true && saved.current === 'selftest-voice', JSON.stringify(saved))
+
+const localVoices = await (await fetch(`${base}/v1/audio/voices?source=local`)).json()
+check('the catalogue lists the saved voice', localVoices.items.some(item => item.id === 'selftest-voice'), JSON.stringify(localVoices.items.map(item => item.id)))
+
+const speechState = await (await fetch(`${base}/panel/state`)).json()
+check('the panel state names the current voice', speechState.tts?.voice === 'selftest-voice', JSON.stringify(speechState.tts ?? null))
+
+const emptySpeech = await fetch(`${base}/v1/audio/speech`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ input: '   ' }),
+})
+check('an empty speech request is rejected', emptySpeech.status === 400, String(emptySpeech.status))
+
+// The backend is absent in this test, so the route reports it instead of hanging.
+const noBackend = await fetch(`${base}/v1/audio/speech`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ input: '你好' }),
+})
+const noBackendBody = await noBackend.json().catch(() => ({}))
+check('a missing backend is reported', noBackend.status === 502, `${noBackend.status} ${JSON.stringify(noBackendBody)}`)
+
+const voicesUnknown = await fetch(`${base}/panel/voices?source=nope`)
+check('an unknown voice source is rejected', voicesUnknown.status === 400, String(voicesUnknown.status))
 
 for (const dispose of disposers)
   dispose()

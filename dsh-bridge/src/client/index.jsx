@@ -2,7 +2,7 @@
  * Settings section for the bridge.
  *
  * The section reads the routes the host half already serves, so the panel and
- * this page never drift: both talk to `/airi-pet/api/ui/*`.
+ * this page never drift: both talk to `/airi-pet/api/panel/*`.
  *
  * Built by `scripts/build-client.mjs` into `client.js`, which the Harness
  * module loader evaluates.
@@ -13,7 +13,7 @@ import React from 'react'
 import { createT } from './i18n'
 import { PANEL_CSS } from './panel.css'
 
-const PANEL_BASE = '/airi-pet/api/ui'
+const PANEL_BASE = '/airi-pet/api/panel'
 const t = createT()
 
 /** Sidebar label, so the frame does not duplicate the dictionary. */
@@ -34,6 +34,7 @@ async function request(path, init) {
 const TABS = [
   { id: 'overview', label: 'tabOverview' },
   { id: 'model', label: 'tabModel' },
+  { id: 'voice', label: 'tabVoice' },
   { id: 'app', label: 'tabApp' },
 ]
 
@@ -227,6 +228,168 @@ function AppTab({ state, note, error, busy, run }) {
   )
 }
 
+
+const EMPTY_VOICE = {
+  id: '',
+  name: '',
+  refAudioPath: '',
+  promptText: '',
+  promptLang: 'auto',
+  gptWeightsPath: '',
+  sovitsWeightsPath: '',
+}
+
+function VoiceTab({ state, note, error, busy, run }) {
+  const [voices, setVoices] = React.useState([])
+  const [loading, setLoading] = React.useState(true)
+  const [query, setQuery] = React.useState('')
+  const [source, setSource] = React.useState('all')
+  const [draft, setDraft] = React.useState(EMPTY_VOICE)
+  const [tts, setTts] = React.useState(null)
+
+  const load = React.useCallback(async () => {
+    setLoading(true)
+    try {
+      const params = new URLSearchParams({ source })
+      if (query.trim() !== '')
+        params.set('q', query.trim())
+      const body = await request(`/voices?${params.toString()}`)
+      setVoices(body.items ?? [])
+    }
+    catch {
+      setVoices([])
+    }
+    finally {
+      setLoading(false)
+    }
+  }, [query, source])
+
+  React.useEffect(() => {
+    const timer = setTimeout(load, 250)
+    return () => clearTimeout(timer)
+  }, [load])
+
+  React.useEffect(() => {
+    request('/tts').then(body => setTts(body.tts)).catch(() => {})
+  }, [state.version])
+
+  const current = state.tts?.voice ?? null
+  const saveVoice = () => {
+    const voice = { ...draft, id: draft.id.trim() || draft.name.trim() }
+    run('/voice', { voice }, t('voiceSaved')).then(() => {
+      setDraft(EMPTY_VOICE)
+      load()
+    })
+  }
+
+  const backend = tts?.enabled
+    ? `${tts.baseUrl ?? ''} · ${tts.reachable ? t('ttsReachable') : t('ttsUnreachable')}`
+    : t('ttsDisabled')
+
+  return (
+    <div className="airi-tabpanel">
+      <Row label={t('ttsHeading')}><span className="airi-value">{backend}</span></Row>
+      <Row label={t('voiceCurrent')}>
+        <span className="airi-value">{current ?? t('voiceNone')}</span>
+      </Row>
+      <div className="airi-sep" />
+      <Row label={t('voiceHeading')}>
+        <input className="airi-input" value={query} placeholder={t('voiceSearch')} onChange={event => setQuery(event.target.value)} />
+        <select className="airi-input" value={source} onChange={event => setSource(event.target.value)}>
+          <option value="all">{t('voiceSourceAll')}</option>
+          <option value="local">{t('voiceSourceLocal')}</option>
+          <option value="huggingface">{t('voiceSourceHuggingFace')}</option>
+        </select>
+      </Row>
+      {loading && <p className="airi-hint">{t('voiceLoading')}</p>}
+      {!loading && voices.length === 0 && <p className="airi-hint">{t('voiceEmpty')}</p>}
+      {!loading && voices.length > 0 && (
+        <div className="airi-voices">
+          {voices.map(item => (
+            <div key={item.id} className={`airi-voice${item.id === current ? ' is-active' : ''}`}>
+              <span className="airi-voice-name" title={item.name}>{item.name}</span>
+              <span className="airi-voice-meta">
+                {item.source === 'huggingface' ? t('voiceRepo') : t('voiceSourceLocal')}
+                {item.source === 'huggingface' && item.downloads ? ` · ${item.downloads}` : ''}
+              </span>
+              <button
+                type="button"
+                className="airi-button"
+                disabled={busy || item.id === current}
+                onClick={() => run('/voice', { id: item.id }, t('saved')).then(load)}
+              >
+                {t('voiceUse')}
+              </button>
+              <button
+                type="button"
+                className="airi-button"
+                title={t('voiceNeedsWeights')}
+                onClick={() => setDraft({
+                  ...EMPTY_VOICE,
+                  id: item.repo ? item.repo.split('/').pop() : item.id,
+                  name: item.repo ? item.repo.split('/').pop() : item.name,
+                  refAudioPath: item.refAudioPath ?? '',
+                  promptText: item.promptText ?? '',
+                  promptLang: item.promptLang ?? 'auto',
+                  gptWeightsPath: item.gptWeightsPath ?? '',
+                  sovitsWeightsPath: item.sovitsWeightsPath ?? '',
+                })}
+              >
+                {t('voiceSave')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="airi-sep" />
+      <p className="airi-hint">{t('voiceHint')}</p>
+      <Row label={t('voiceFormHeading')}><span className="airi-value">{draft.name || '-'}</span></Row>
+      <Row label={t('voiceId')}>
+        <input className="airi-input" value={draft.id} onChange={event => setDraft({ ...draft, id: event.target.value })} />
+      </Row>
+      <Row label={t('voiceRefAudio')}>
+        <input className="airi-input" value={draft.refAudioPath} onChange={event => setDraft({ ...draft, refAudioPath: event.target.value })} />
+      </Row>
+      <Row label={t('voicePromptText')}>
+        <input className="airi-input" value={draft.promptText} onChange={event => setDraft({ ...draft, promptText: event.target.value })} />
+      </Row>
+      <Row label={t('voiceGptWeights')}>
+        <input className="airi-input" value={draft.gptWeightsPath} onChange={event => setDraft({ ...draft, gptWeightsPath: event.target.value })} />
+      </Row>
+      <Row label={t('voiceSovitsWeights')}>
+        <input className="airi-input" value={draft.sovitsWeightsPath} onChange={event => setDraft({ ...draft, sovitsWeightsPath: event.target.value })} />
+      </Row>
+      <div className="airi-row">
+        <button type="button" className="airi-button is-primary" disabled={busy || draft.refAudioPath.trim() === ''} onClick={saveVoice}>
+          {t('voiceSave')}
+        </button>
+      </div>
+      {note && <p className="airi-note">{note}</p>}
+      {error && <p className="airi-error">{error}</p>}
+      <VoiceLog />
+    </div>
+  )
+}
+
+/** Collapsed request log, so a long trail cannot scroll the panel. */
+function VoiceLog() {
+  const [text, setText] = React.useState('')
+  const [open, setOpen] = React.useState(false)
+  React.useEffect(() => {
+    if (!open)
+      return
+    request('/tts')
+      .then(body => setText(JSON.stringify(body, null, 2)))
+      .catch(reason => setText(String(reason.message ?? reason)))
+  }, [open])
+  return (
+    <details className="airi-log" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>TTS state</summary>
+      <pre className="airi-log-body">{text}</pre>
+    </details>
+  )
+}
+
 export default function BridgeSettings() {
   const { state, error, note, busy, refresh, run } = useBridge()
   const [tab, setTab] = React.useState('overview')
@@ -247,6 +410,7 @@ export default function BridgeSettings() {
   const panels = {
     overview: <OverviewTab {...shared} />,
     model: <ModelTab {...shared} />,
+    voice: <VoiceTab {...shared} />,
     app: <AppTab {...shared} />,
   }
 

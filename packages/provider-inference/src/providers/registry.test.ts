@@ -41,7 +41,6 @@ describe('portable provider registry', () => {
 
     expect(providerIds).not.toContain('official-provider')
     expect(providerIds).not.toContain('apple-speech-transcription')
-    expect(providerIds).not.toContain('kokoro-local')
     expect(providerIds).not.toContain('browser-local-audio-speech')
     expect(providerIds).not.toContain('aliyun-nls-transcription')
   })

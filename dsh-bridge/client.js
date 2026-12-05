@@ -49,6 +49,34 @@ var messages = {
     retry: "Retry",
     tabOverview: "Overview",
     tabModel: "Model",
+    tabVoice: "Voice",
+    voiceHeading: "Local voice",
+    voiceHint: "The list reads local entries plus public Hugging Face repositories that publish GPT-SoVITS weights. ModelScope is not queried.",
+    voiceSearch: "Search voices\u2026",
+    voiceSourceAll: "All sources",
+    voiceSourceLocal: "Local",
+    voiceSourceHuggingFace: "Hugging Face",
+    voiceEmpty: "No voice matches this search.",
+    voiceUse: "Use",
+    voiceCurrent: "Current voice",
+    voiceNone: "no voice selected",
+    voiceRepo: "repository",
+    voiceNeedsWeights: "needs the downloaded weights and a reference clip",
+    voiceFormHeading: "Register a local voice",
+    voiceId: "Id",
+    voiceRefAudio: "Reference audio path",
+    voicePromptText: "Reference text",
+    voicePromptLang: "Reference language",
+    voiceGptWeights: "GPT weights path",
+    voiceSovitsWeights: "SoVITS weights path",
+    voiceSave: "Save voice",
+    voiceSaved: "Voice saved.",
+    ttsHeading: "TTS backend",
+    ttsBackend: "Backend",
+    ttsReachable: "reachable",
+    ttsUnreachable: "unreachable",
+    ttsDisabled: "disabled",
+    voiceLoading: "Reading the voice catalogue\u2026",
     tabApp: "AIRI window",
     bridgeState: "Bridge",
     bridgeReady: "serving the Harness model",
@@ -93,6 +121,34 @@ var messages = {
     retry: "\u91CD\u8BD5",
     tabOverview: "\u6982\u89C8",
     tabModel: "\u6A21\u578B",
+    tabVoice: "\u97F3\u8272",
+    voiceHeading: "\u672C\u5730\u97F3\u8272",
+    voiceHint: "\u5217\u8868\u6765\u81EA\u672C\u5730\u767B\u8BB0\u9879\u4E0E\u516C\u5F00\u7684 Hugging Face \u4ED3\u5E93\uFF08\u53D1\u5E03 GPT-SoVITS \u6743\u91CD\u7684\u90A3\u4E9B\uFF09\u3002\u4E0D\u518D\u67E5\u8BE2\u9B54\u642D\u3002",
+    voiceSearch: "\u641C\u7D22\u97F3\u8272\u2026",
+    voiceSourceAll: "\u5168\u90E8\u6765\u6E90",
+    voiceSourceLocal: "\u672C\u5730",
+    voiceSourceHuggingFace: "Hugging Face",
+    voiceEmpty: "\u6CA1\u6709\u5339\u914D\u7684\u97F3\u8272\u3002",
+    voiceUse: "\u4F7F\u7528",
+    voiceCurrent: "\u5F53\u524D\u97F3\u8272",
+    voiceNone: "\u5C1A\u672A\u9009\u62E9\u97F3\u8272",
+    voiceRepo: "\u4ED3\u5E93",
+    voiceNeedsWeights: "\u9700\u5148\u4E0B\u8F7D\u6743\u91CD\u4E0E\u53C2\u8003\u97F3\u9891",
+    voiceFormHeading: "\u767B\u8BB0\u672C\u5730\u97F3\u8272",
+    voiceId: "\u6807\u8BC6",
+    voiceRefAudio: "\u53C2\u8003\u97F3\u9891\u8DEF\u5F84",
+    voicePromptText: "\u53C2\u8003\u6587\u672C",
+    voicePromptLang: "\u53C2\u8003\u8BED\u79CD",
+    voiceGptWeights: "GPT \u6743\u91CD\u8DEF\u5F84",
+    voiceSovitsWeights: "SoVITS \u6743\u91CD\u8DEF\u5F84",
+    voiceSave: "\u4FDD\u5B58\u97F3\u8272",
+    voiceSaved: "\u97F3\u8272\u5DF2\u4FDD\u5B58\u3002",
+    ttsHeading: "TTS \u540E\u7AEF",
+    ttsBackend: "\u540E\u7AEF",
+    ttsReachable: "\u53EF\u8FDE\u901A",
+    ttsUnreachable: "\u4E0D\u53EF\u8FDE\u901A",
+    ttsDisabled: "\u5DF2\u5173\u95ED",
+    voiceLoading: "\u6B63\u5728\u8BFB\u53D6\u97F3\u8272\u76EE\u5F55\u2026",
     tabApp: "AIRI \u7A97\u53E3",
     bridgeState: "\u6865",
     bridgeReady: "\u6B63\u5728\u63D0\u4F9B\u5BBF\u4E3B\u6A21\u578B",
@@ -151,7 +207,6 @@ var PANEL_CSS = `
   border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16));
   border-radius: 12px;
   background: var(--dsw-alias-bg-layer-1, transparent);
-  overflow: hidden;
 }
 .airi-tabs {
   display: flex;
@@ -160,12 +215,13 @@ var PANEL_CSS = `
   padding: 8px 10px 0;
   border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16));
   background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.06));
-  overflow-x: auto;
+  flex-wrap: wrap;
+  border-radius: 12px 12px 0 0;
 }
 .airi-tab {
   position: relative;
   bottom: -1px;
-  max-width: 260px;
+  max-width: 100%;
   padding: 6px 14px;
   font: inherit;
   font-size: 12px;
@@ -243,10 +299,57 @@ var PANEL_CSS = `
   white-space: pre-wrap;
   color: var(--dsw-alias-label-tertiary, inherit);
 }
+
+.airi-voices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+}
+.airi-voice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.05));
+}
+.airi-voice.is-active {
+  outline: 2px solid var(--dsw-alias-brand-primary, #3b82f6);
+  outline-offset: -2px;
+}
+.airi-voice-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.airi-voice-meta {
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.9));
+  font-size: 11px;
+  white-space: nowrap;
+}
+.airi-log summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+}
+.airi-log-body {
+  max-height: 140px;
+  overflow-y: auto;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.9));
+}
 `;
 
 // src/client/index.jsx
-var PANEL_BASE = "/airi-pet/api/ui";
+var PANEL_BASE = "/airi-pet/api/panel";
 var t = createT();
 var navLabel = t("nav");
 async function request(path, init) {
@@ -262,6 +365,7 @@ async function request(path, init) {
 var TABS = [
   { id: "overview", label: "tabOverview" },
   { id: "model", label: "tabModel" },
+  { id: "voice", label: "tabVoice" },
   { id: "app", label: "tabApp" }
 ];
 function Row({ label, children }) {
@@ -373,6 +477,92 @@ function AppTab({ state, note, error, busy, run }) {
   };
   return /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabpanel" }, /* @__PURE__ */ import_react.default.createElement(Row, { label: t("appState") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, pet.running ? t("running", { pid: pet.pid }) : t("stopped"))), pet.lastExit && /* @__PURE__ */ import_react.default.createElement(Row, { label: "last exit" }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, pet.lastExit)), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-row" }, /* @__PURE__ */ import_react.default.createElement("button", { type: "button", className: "airi-button is-primary", disabled: busy || pet.running, onClick: () => run("/airi", { action: "start" }, t("started")) }, t("start")), /* @__PURE__ */ import_react.default.createElement("button", { type: "button", className: "airi-button", disabled: busy || !pet.running, onClick: () => run("/airi", { action: "restart" }, t("restarted")) }, t("restart")), /* @__PURE__ */ import_react.default.createElement("button", { type: "button", className: "airi-button is-danger", disabled: busy || !pet.running, onClick: () => run("/airi", { action: "stop" }, t("stoppedAction")) }, t("stop"))), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-sep" }), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("command") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: command, placeholder: t("commandPlaceholder"), onChange: (event) => setCommand(event.target.value) })), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("workdir") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: cwd, placeholder: t("workdirPlaceholder"), onChange: (event) => setCwd(event.target.value) })), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-row" }, /* @__PURE__ */ import_react.default.createElement("button", { type: "button", className: "airi-button", disabled: busy || command.trim() === "", onClick: saveCommand }, t("saveCommand"))), /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("appHint")), note && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-note" }, note), error && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-error" }, error));
 }
+var EMPTY_VOICE = {
+  id: "",
+  name: "",
+  refAudioPath: "",
+  promptText: "",
+  promptLang: "auto",
+  gptWeightsPath: "",
+  sovitsWeightsPath: ""
+};
+function VoiceTab({ state, note, error, busy, run }) {
+  const [voices, setVoices] = import_react.default.useState([]);
+  const [loading, setLoading] = import_react.default.useState(true);
+  const [query, setQuery] = import_react.default.useState("");
+  const [source, setSource] = import_react.default.useState("all");
+  const [draft, setDraft] = import_react.default.useState(EMPTY_VOICE);
+  const [tts, setTts] = import_react.default.useState(null);
+  const load = import_react.default.useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ source });
+      if (query.trim() !== "")
+        params.set("q", query.trim());
+      const body = await request(`/voices?${params.toString()}`);
+      setVoices(body.items ?? []);
+    } catch {
+      setVoices([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [query, source]);
+  import_react.default.useEffect(() => {
+    const timer = setTimeout(load, 250);
+    return () => clearTimeout(timer);
+  }, [load]);
+  import_react.default.useEffect(() => {
+    request("/tts").then((body) => setTts(body.tts)).catch(() => {
+    });
+  }, [state.version]);
+  const current = state.tts?.voice ?? null;
+  const saveVoice = () => {
+    const voice = { ...draft, id: draft.id.trim() || draft.name.trim() };
+    run("/voice", { voice }, t("voiceSaved")).then(() => {
+      setDraft(EMPTY_VOICE);
+      load();
+    });
+  };
+  const backend = tts?.enabled ? `${tts.baseUrl ?? ""} \xB7 ${tts.reachable ? t("ttsReachable") : t("ttsUnreachable")}` : t("ttsDisabled");
+  return /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabpanel" }, /* @__PURE__ */ import_react.default.createElement(Row, { label: t("ttsHeading") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, backend)), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceCurrent") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, current ?? t("voiceNone"))), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-sep" }), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceHeading") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: query, placeholder: t("voiceSearch"), onChange: (event) => setQuery(event.target.value) }), /* @__PURE__ */ import_react.default.createElement("select", { className: "airi-input", value: source, onChange: (event) => setSource(event.target.value) }, /* @__PURE__ */ import_react.default.createElement("option", { value: "all" }, t("voiceSourceAll")), /* @__PURE__ */ import_react.default.createElement("option", { value: "local" }, t("voiceSourceLocal")), /* @__PURE__ */ import_react.default.createElement("option", { value: "huggingface" }, t("voiceSourceHuggingFace")))), loading && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceLoading")), !loading && voices.length === 0 && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceEmpty")), !loading && voices.length > 0 && /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-voices" }, voices.map((item) => /* @__PURE__ */ import_react.default.createElement("div", { key: item.id, className: `airi-voice${item.id === current ? " is-active" : ""}` }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-name", title: item.name }, item.name), /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-meta" }, item.source === "huggingface" ? t("voiceRepo") : t("voiceSourceLocal"), item.source === "huggingface" && item.downloads ? ` \xB7 ${item.downloads}` : ""), /* @__PURE__ */ import_react.default.createElement(
+    "button",
+    {
+      type: "button",
+      className: "airi-button",
+      disabled: busy || item.id === current,
+      onClick: () => run("/voice", { id: item.id }, t("saved")).then(load)
+    },
+    t("voiceUse")
+  ), /* @__PURE__ */ import_react.default.createElement(
+    "button",
+    {
+      type: "button",
+      className: "airi-button",
+      title: t("voiceNeedsWeights"),
+      onClick: () => setDraft({
+        ...EMPTY_VOICE,
+        id: item.repo ? item.repo.split("/").pop() : item.id,
+        name: item.repo ? item.repo.split("/").pop() : item.name,
+        refAudioPath: item.refAudioPath ?? "",
+        promptText: item.promptText ?? "",
+        promptLang: item.promptLang ?? "auto",
+        gptWeightsPath: item.gptWeightsPath ?? "",
+        sovitsWeightsPath: item.sovitsWeightsPath ?? ""
+      })
+    },
+    t("voiceSave")
+  )))), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-sep" }), /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceHint")), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceFormHeading") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, draft.name || "-")), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceId") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: draft.id, onChange: (event) => setDraft({ ...draft, id: event.target.value }) })), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceRefAudio") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: draft.refAudioPath, onChange: (event) => setDraft({ ...draft, refAudioPath: event.target.value }) })), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voicePromptText") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: draft.promptText, onChange: (event) => setDraft({ ...draft, promptText: event.target.value }) })), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceGptWeights") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: draft.gptWeightsPath, onChange: (event) => setDraft({ ...draft, gptWeightsPath: event.target.value }) })), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceSovitsWeights") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: draft.sovitsWeightsPath, onChange: (event) => setDraft({ ...draft, sovitsWeightsPath: event.target.value }) })), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-row" }, /* @__PURE__ */ import_react.default.createElement("button", { type: "button", className: "airi-button is-primary", disabled: busy || draft.refAudioPath.trim() === "", onClick: saveVoice }, t("voiceSave"))), note && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-note" }, note), error && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-error" }, error), /* @__PURE__ */ import_react.default.createElement(VoiceLog, null));
+}
+function VoiceLog() {
+  const [text, setText] = import_react.default.useState("");
+  const [open, setOpen] = import_react.default.useState(false);
+  import_react.default.useEffect(() => {
+    if (!open)
+      return;
+    request("/tts").then((body) => setText(JSON.stringify(body, null, 2))).catch((reason) => setText(String(reason.message ?? reason)));
+  }, [open]);
+  return /* @__PURE__ */ import_react.default.createElement("details", { className: "airi-log", onToggle: (event) => setOpen(event.currentTarget.open) }, /* @__PURE__ */ import_react.default.createElement("summary", null, "TTS state"), /* @__PURE__ */ import_react.default.createElement("pre", { className: "airi-log-body" }, text));
+}
 function BridgeSettings() {
   const { state, error, note, busy, refresh, run } = useBridge();
   const [tab, setTab] = import_react.default.useState("overview");
@@ -383,6 +573,7 @@ function BridgeSettings() {
   const panels = {
     overview: /* @__PURE__ */ import_react.default.createElement(OverviewTab, { ...shared }),
     model: /* @__PURE__ */ import_react.default.createElement(ModelTab, { ...shared }),
+    voice: /* @__PURE__ */ import_react.default.createElement(VoiceTab, { ...shared }),
     app: /* @__PURE__ */ import_react.default.createElement(AppTab, { ...shared })
   };
   return /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabbed" }, /* @__PURE__ */ import_react.default.createElement("style", null, PANEL_CSS), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabs", role: "tablist" }, TABS.map((item) => /* @__PURE__ */ import_react.default.createElement(
