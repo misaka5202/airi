@@ -10,7 +10,8 @@
  */
 import { apply } from '../index.js'
 
-const PORT = 5199
+// The installed bridge usually holds 5199, so the probe takes a port of its own.
+const PORT = 5400 + (process.pid % 200)
 
 /** Every `system` value the fake model received, in call order. */
 const systemSeen = []
@@ -49,8 +50,23 @@ apply(ctx, { port: PORT })
 
 const base = `http://127.0.0.1:${PORT}`
 
-// The listener needs one tick before the first request.
-await new Promise(resolve => setTimeout(resolve, 250))
+// Wait until the fake model answers. A live bridge on the same port would answer with its own
+// model, and every later assertion would compare against the wrong process.
+async function waitForOwnListener() {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const answer = await (await fetch(`${base}/health`)).json()
+      if (answer.model === 'fake-model')
+        return
+    }
+    catch {}
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  console.error(`the probe never owned 127.0.0.1:${PORT}; another process answered instead`)
+  process.exit(1)
+}
+
+await waitForOwnListener()
 
 const checks = []
 const check = (name, ok, detail = '') => checks.push({ name, ok, detail })
@@ -117,6 +133,16 @@ check(
   'preflight allows the stage app origin',
   preflight.headers.get('access-control-allow-origin') === 'http://localhost:5173',
   String(preflight.headers.get('access-control-allow-origin')),
+)
+
+const devPort = await fetch(`${base}/v1/chat/completions`, {
+  method: 'OPTIONS',
+  headers: { origin: 'http://localhost:5174' },
+})
+check(
+  'a loopback origin on another port is allowed',
+  devPort.headers.get('access-control-allow-origin') === 'http://localhost:5174',
+  String(devPort.headers.get('access-control-allow-origin')),
 )
 
 const stranger = await (await fetch(`${base}/v1/models`, {

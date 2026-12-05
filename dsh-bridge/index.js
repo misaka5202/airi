@@ -20,7 +20,7 @@
 
 import { createServer } from 'node:http'
 
-import { createChatCompletions, createModels } from './openai.js'
+import { createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
 
 /** Plugin id, must match the bundle row id in cordis.patch.yml. */
 export const name = 'airi-bridge'
@@ -495,7 +495,7 @@ export function apply(ctx, rawConfig) {
     if (path === '/' || path === '/health') {
       const model = modelSummary(resolveHarness())
       const origin = req.headers?.origin
-      const headers = origin && config.allowedOrigins.includes(origin)
+      const headers = origin && (config.allowedOrigins.includes(origin) || isLoopbackOrigin(origin))
         ? {
             'access-control-allow-origin': origin,
             'access-control-allow-credentials': 'true',

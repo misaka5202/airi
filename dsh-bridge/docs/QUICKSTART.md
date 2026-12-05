@@ -55,6 +55,9 @@ renders in the chat area and drives the avatar motion.
 `bridgeToken` on the bundle and send `Authorization: Bearer <token>` to require
 the header. See [SPEAKER.md](SPEAKER.md) for `xiaogpt` and `mi-gpt` settings.
 
+Any page on `localhost` or `127.0.0.1` may call the bridge, whatever its port, because the bridge
+listens on loopback only. A dev server that takes another port therefore needs no configuration.
+
 ## Persona
 
 `persona` is empty by default, so the bridge sends no system prompt and the AIRI
@@ -71,7 +74,7 @@ plugins:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Failed to fetch` in the console | The origin is not in `allowedOrigins` | List the origin in the plugin config |
+| `Failed to fetch` in the console | A non-loopback origin is not in `allowedOrigins` | List the origin in the plugin config |
 | A turn never answers, and `/debug/requests` stays empty | The audio context is suspended | Click in the page, then send |
 | Provider validation fails | The bridge listens on another port | Check `CANDIDATE_PORTS` in `packages/stage-ui/src/libs/dsh-bridge.ts` |
 | `404` on `/airi-pet/api/*` | The Harness runs a module generation from before the install | Restart the Harness |

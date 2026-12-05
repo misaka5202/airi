@@ -19,6 +19,7 @@ import { MotionPlugin } from '@vueuse/motion'
 import { createPinia } from 'pinia'
 import { setupLayouts } from 'virtual:generated-layouts'
 import { createApp } from 'vue'
+import { connectDshBridge } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { handleHotUpdate, routes } from 'vue-router/auto-routes'
 
@@ -117,3 +118,7 @@ app
   // Translucent surfaces in every window get native glass where the platform has it.
   .provide(backdropSurfaceHostKey, createWindowBackdropHost(useElectronEventaInvoke(electronWindowBackdropUpdate)))
   .mount('#app')
+
+// The window talks to a local Harness bridge when one runs, so a fresh install needs no model setup.
+// It runs after the mount, because the probe needs the active Pinia that `use(pinia)` installs.
+void connectDshBridge()

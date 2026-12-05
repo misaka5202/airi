@@ -49,6 +49,22 @@ function sendJson(res, status, value, origin) {
 }
 
 /**
+ * Whether an origin is served from this machine.
+ * Ports differ between runs, so the check ignores the port.
+ * @param {string} origin
+ */
+export function isLoopbackOrigin(origin) {
+  try {
+    const url = new URL(origin)
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === '::1')
+  }
+  catch {
+    return false
+  }
+}
+
+/**
  * Cross-origin headers for a configured allow-list. An empty list keeps the
  * route same-origin, so a random web page cannot spend the local model.
  * @param {string[]} allowed
@@ -59,7 +75,9 @@ export function corsHeaders(req, allowed) {
     return undefined
   if (allowed.includes('*'))
     return { 'access-control-allow-origin': '*' }
-  if (!allowed.includes(origin))
+  // The bridge listens on loopback only, so any loopback page runs on the same machine as the model.
+  // A dev server picks another port when 5173 is busy, which would otherwise break the stage app.
+  if (!allowed.includes(origin) && !isLoopbackOrigin(origin))
     return undefined
   return {
     'access-control-allow-origin': origin,
