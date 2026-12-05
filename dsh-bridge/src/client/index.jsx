@@ -11,6 +11,7 @@
 import React from 'react'
 
 import { createT } from './i18n'
+import { PANEL_CSS } from './panel.css'
 
 const PANEL_BASE = '/airi-pet/api/ui'
 const t = createT()
@@ -30,35 +31,30 @@ async function request(path, init) {
   return body
 }
 
-const styles = {
-  root: { display: 'flex', flexDirection: 'column', gap: 18, fontSize: 13, lineHeight: 1.6 },
-  card: { border: '1px solid var(--dsw-alias-border-secondary)', borderRadius: 12, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 },
-  heading: { fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--dsw-alias-text-tertiary)', margin: 0 },
-  row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
-  label: { color: 'var(--dsw-alias-text-secondary)', minWidth: 96 },
-  value: { wordBreak: 'break-all' },
-  input: { flex: '1 1 260px', padding: '7px 9px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-secondary)', background: 'transparent', color: 'inherit', font: 'inherit' },
-  button: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-secondary)', background: 'transparent', color: 'inherit', cursor: 'pointer', font: 'inherit' },
-  primary: { borderColor: 'var(--dsw-alias-accent-primary)', color: 'var(--dsw-alias-accent-primary)' },
-  danger: { borderColor: 'var(--dsw-alias-accent-warning)', color: 'var(--dsw-alias-accent-warning)' },
-  muted: { color: 'var(--dsw-alias-text-tertiary)' },
-  log: { fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12, maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap', color: 'var(--dsw-alias-text-tertiary)' },
+const TABS = [
+  { id: 'overview', label: 'tabOverview' },
+  { id: 'model', label: 'tabModel' },
+  { id: 'app', label: 'tabApp' },
+]
+
+function Row({ label, children }) {
+  return (
+    <div className="airi-row">
+      <span className="airi-label">{label}</span>
+      {children}
+    </div>
+  )
 }
 
-export default function BridgeSettings() {
+function useBridge() {
   const [state, setState] = React.useState(null)
   const [error, setError] = React.useState(null)
   const [note, setNote] = React.useState(null)
-  const [model, setModel] = React.useState('')
-  const [command, setCommand] = React.useState('')
-  const [cwd, setCwd] = React.useState('')
   const [busy, setBusy] = React.useState(false)
 
   const apply = (body) => {
     setState(body)
-    setModel(body.model ?? '')
-    setCommand((body.airi?.command ?? '') + (body.airi?.args?.length ? ` ${body.airi.args.join(' ')}` : ''))
-    setCwd(body.airi?.cwd ?? '')
+    return body
   }
 
   const refresh = React.useCallback(async () => {
@@ -75,11 +71,11 @@ export default function BridgeSettings() {
     refresh()
   }, [refresh])
 
-  const run = async (action, body, success) => {
+  const run = React.useCallback(async (path, body, success) => {
     setBusy(true)
     setNote(null)
     try {
-      apply(await request(action, { method: 'POST', body: JSON.stringify(body) }))
+      apply(await request(path, { method: 'POST', body: JSON.stringify(body) }))
       setError(null)
       setNote(success)
     }
@@ -89,121 +85,189 @@ export default function BridgeSettings() {
     finally {
       setBusy(false)
     }
+  }, [])
+
+  return { state, error, note, busy, refresh, run }
+}
+
+function OverviewTab({ state, note, error, busy, refresh }) {
+  const current = state.current?.ok ? (state.current.label ?? state.current.model) : (state.current?.error ?? '-')
+  return (
+    <div className="airi-tabpanel">
+      <Row label={t('bridgeState')}><span className="airi-value">{t('bridgeReady')}</span></Row>
+      <Row label={t('currentModel')}><span className="airi-value">{current}</span></Row>
+      <Row label={t('forwardModel')}>
+        <span className="airi-value">{state.model ? state.model : t('followHost')}</span>
+      </Row>
+      <div className="airi-sep" />
+      <Row label={t('baseUrl')}><span className="airi-value">{state.bridgeBaseUrl ?? '-'}</span></Row>
+      <Row label={t('persona')}><span className="airi-value">{state.persona ? state.persona : t('personaEmpty')}</span></Row>
+      <Row label={t('version')}><span className="airi-value">{state.version ?? '-'}</span></Row>
+      {note && <p className="airi-note">{note}</p>}
+      {error && <p className="airi-error">{error}</p>}
+      <div className="airi-row">
+        <button type="button" className="airi-button" disabled={busy} onClick={refresh}>{t('refresh')}</button>
+      </div>
+      <p className="airi-hint">{t('devNote')}</p>
+    </div>
+  )
+}
+
+function ModelTab({ state, note, error, busy, run }) {
+  const [model, setModel] = React.useState(state.model ?? '')
+  const models = state.models ?? []
+  const current = state.current?.ok ? (state.current.label ?? state.current.model) : (state.current?.error ?? '-')
+
+  React.useEffect(() => {
+    setModel(state.model ?? '')
+  }, [state.model])
+
+  return (
+    <div className="airi-tabpanel">
+      <Row label={t('currentModel')}><span className="airi-value">{current}</span></Row>
+      <p className="airi-hint">{t('modelHint')}</p>
+      <div className="airi-row">
+        <input
+          className="airi-input"
+          value={model}
+          list="airi-model-options"
+          placeholder={t('forwardPlaceholder')}
+          onChange={event => setModel(event.target.value)}
+        />
+        <datalist id="airi-model-options">
+          {models.map(item => <option key={item.id} value={item.id} />)}
+        </datalist>
+        <button
+          type="button"
+          className="airi-button is-primary"
+          disabled={busy || model.trim() === ''}
+          onClick={() => run('/model', { model: model.trim() }, t('saved'))}
+        >
+          {t('save')}
+        </button>
+        <button
+          type="button"
+          className="airi-button"
+          disabled={busy || (state.model ?? '') === ''}
+          onClick={() => { setModel(''); run('/model', { model: '' }, t('saved')) }}
+        >
+          {t('follow')}
+        </button>
+      </div>
+      {models.length > 0 && (
+        <div className="airi-row">
+          {models.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className="airi-button"
+              disabled={busy}
+              onClick={() => { setModel(item.id); run('/model', { model: item.id }, t('saved')) }}
+            >
+              {item.label ?? item.id}
+            </button>
+          ))}
+        </div>
+      )}
+      {note && <p className="airi-note">{note}</p>}
+      {error && <p className="airi-error">{error}</p>}
+    </div>
+  )
+}
+
+function AppTab({ state, note, error, busy, run }) {
+  const pet = state.airi ?? {}
+  const [command, setCommand] = React.useState('')
+  const [cwd, setCwd] = React.useState('')
+
+  React.useEffect(() => {
+    const parts = [pet.command ?? '', ...(pet.args ?? [])].filter(Boolean)
+    setCommand(parts.join(' '))
+    setCwd(pet.cwd ?? '')
+  }, [pet.command, pet.cwd, JSON.stringify(pet.args ?? [])])
+
+  const saveCommand = () => {
+    const parts = command.trim().split(/\s+/).filter(Boolean)
+    run('/airi', { action: 'configure', command: parts[0], args: parts.slice(1), cwd: cwd.trim() }, t('commandSaved'))
   }
+
+  return (
+    <div className="airi-tabpanel">
+      <Row label={t('appState')}>
+        <span className="airi-value">{pet.running ? t('running', { pid: pet.pid }) : t('stopped')}</span>
+      </Row>
+      {pet.lastExit && <Row label="last exit"><span className="airi-value">{pet.lastExit}</span></Row>}
+      <div className="airi-row">
+        <button type="button" className="airi-button is-primary" disabled={busy || pet.running} onClick={() => run('/airi', { action: 'start' }, t('started'))}>
+          {t('start')}
+        </button>
+        <button type="button" className="airi-button" disabled={busy || !pet.running} onClick={() => run('/airi', { action: 'restart' }, t('restarted'))}>
+          {t('restart')}
+        </button>
+        <button type="button" className="airi-button is-danger" disabled={busy || !pet.running} onClick={() => run('/airi', { action: 'stop' }, t('stoppedAction'))}>
+          {t('stop')}
+        </button>
+      </div>
+      <div className="airi-sep" />
+      <Row label={t('command')}>
+        <input className="airi-input" value={command} placeholder={t('commandPlaceholder')} onChange={event => setCommand(event.target.value)} />
+      </Row>
+      <Row label={t('workdir')}>
+        <input className="airi-input" value={cwd} placeholder={t('workdirPlaceholder')} onChange={event => setCwd(event.target.value)} />
+      </Row>
+      <div className="airi-row">
+        <button type="button" className="airi-button" disabled={busy || command.trim() === ''} onClick={saveCommand}>
+          {t('saveCommand')}
+        </button>
+      </div>
+      <p className="airi-hint">{t('appHint')}</p>
+      {note && <p className="airi-note">{note}</p>}
+      {error && <p className="airi-error">{error}</p>}
+    </div>
+  )
+}
+
+export default function BridgeSettings() {
+  const { state, error, note, busy, refresh, run } = useBridge()
+  const [tab, setTab] = React.useState('overview')
 
   if (!state) {
     return (
-      <div style={styles.root}>
-        <p style={styles.muted}>{error ?? t('loading')}</p>
-        {error && <button type="button" style={styles.button} onClick={refresh}>{t('retry')}</button>}
+      <div className="airi-tabbed">
+        <style>{PANEL_CSS}</style>
+        <div className="airi-tabpanel">
+          <p className="airi-hint">{error ?? t('loading')}</p>
+          {error && <div><button type="button" className="airi-button" onClick={refresh}>{t('retry')}</button></div>}
+        </div>
       </div>
     )
   }
 
-  const pet = state.airi ?? {}
-  const current = state.current?.ok ? (state.current.label ?? state.current.model) : (state.current?.error ?? '-')
+  const shared = { state, note, error, busy, refresh, run }
+  const panels = {
+    overview: <OverviewTab {...shared} />,
+    model: <ModelTab {...shared} />,
+    app: <AppTab {...shared} />,
+  }
 
   return (
-    <div style={styles.root}>
-      <p style={styles.muted}>{t('intro')}</p>
-
-      <section style={styles.card}>
-        <h3 style={styles.heading}>{t('modelHeading')}</h3>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('currentModel')}</span>
-          <span style={styles.value}>{current}</span>
-        </div>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('forwardModel')}</span>
-          <input
-            style={styles.input}
-            value={model}
-            placeholder={t('forwardPlaceholder')}
-            onChange={(event) => setModel(event.target.value)}
-          />
-          <button type="button" style={{ ...styles.button, ...styles.primary }} disabled={busy} onClick={() => run('/model', { model }, t('saved'))}>
-            {t('save')}
-          </button>
-          <button type="button" style={styles.button} disabled={busy} onClick={() => { setModel(''); run('/model', { model: '' }, t('saved')) }}>
-            {t('follow')}
-          </button>
-        </div>
-        <p style={styles.muted}>{t('modelHint')}</p>
-      </section>
-
-      <section style={styles.card}>
-        <h3 style={styles.heading}>{t('appHeading')}</h3>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('appState')}</span>
-          <span style={styles.value}>
-            {pet.running ? t('running', { pid: pet.pid }) : (pet.enabled ? t('stopped') : t('notConfigured'))}
-          </span>
-        </div>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('command')}</span>
-          <input
-            style={styles.input}
-            value={command}
-            placeholder={t('commandPlaceholder')}
-            onChange={(event) => setCommand(event.target.value)}
-          />
-        </div>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('workdir')}</span>
-          <input
-            style={styles.input}
-            value={cwd}
-            placeholder={t('workdirPlaceholder')}
-            onChange={(event) => setCwd(event.target.value)}
-          />
-        </div>
-        <div style={styles.row}>
+    <div className="airi-tabbed">
+      <style>{PANEL_CSS}</style>
+      <div className="airi-tabs" role="tablist">
+        {TABS.map(item => (
           <button
+            key={item.id}
             type="button"
-            style={styles.button}
-            disabled={busy || command.trim() === ''}
-            onClick={() => {
-              const parts = command.trim().split(/\s+/)
-              run('/airi', { action: 'configure', command: parts[0], args: parts.slice(1), cwd: cwd.trim() }, t('commandSaved'))
-            }}
+            role="tab"
+            aria-selected={tab === item.id}
+            className={`airi-tab${tab === item.id ? ' is-active' : ''}`}
+            onClick={() => setTab(item.id)}
           >
-            {t('saveCommand')}
+            {t(item.label)}
           </button>
-          <button type="button" style={{ ...styles.button, ...styles.primary }} disabled={busy || !pet.enabled || pet.running} onClick={() => run('/airi', { action: 'start' }, t('started'))}>
-            {t('start')}
-          </button>
-          <button type="button" style={styles.button} disabled={busy || !pet.running} onClick={() => run('/airi', { action: 'restart' }, t('restarted'))}>
-            {t('restart')}
-          </button>
-          <button type="button" style={{ ...styles.button, ...styles.danger }} disabled={busy || !pet.running} onClick={() => run('/airi', { action: 'stop' }, t('stoppedAction'))}>
-            {t('stop')}
-          </button>
-        </div>
-        <p style={styles.muted}>{t('appHint')}</p>
-      </section>
-
-      <section style={styles.card}>
-        <h3 style={styles.heading}>{t('bridgeHeading')}</h3>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('baseUrl')}</span>
-          <span style={styles.value}>{state.bridgeBaseUrl ?? '-'}</span>
-        </div>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('persona')}</span>
-          <span style={styles.value}>{state.persona ?? t('personaEmpty')}</span>
-        </div>
-        <div style={styles.row}>
-          <span style={styles.label}>{t('version')}</span>
-          <span style={styles.value}>{state.version ?? '-'}</span>
-        </div>
-      </section>
-
-      {note && <p style={{ ...styles.muted, color: 'var(--dsw-alias-accent-success)' }}>{note}</p>}
-      {error && <p style={{ ...styles.muted, color: 'var(--dsw-alias-accent-warning)' }}>{error}</p>}
-      <div style={styles.row}>
-        <button type="button" style={styles.button} disabled={busy} onClick={refresh}>{t('refresh')}</button>
+        ))}
       </div>
-      <div style={styles.log}>{t('devNote')}</div>
+      {panels[tab]}
     </div>
   )
 }

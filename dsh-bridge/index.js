@@ -19,7 +19,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -39,7 +39,7 @@ export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
 /** Reported by the panel so a stale module is obvious. */
-const PACKAGE_VERSION = '0.3.1'
+const PACKAGE_VERSION = '0.3.3'
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -324,36 +324,42 @@ function pickLogFile(stateDir) {
   return join(stateDir, `airi-${Date.now()}.log`)
 }
 
+/** One-line description of how a child ended. */
+function describeExit(code, signal) {
+  if (signal)
+    return `signal:${signal}`
+  return `code:${code}`
+}
+
 /**
- * Command line and arguments that start the app outside the Harness job.
+ * Resolve the command the panel saved into an executable path.
  *
- * The batch file keeps the redirection out of a nested quoted command line,
- * and it clears `ELECTRON_RUN_AS_NODE`, which an inherited value would turn
- * into a plain Node process with no `electron` module.
+ * A bare `electron` is looked up in the checkout's pnpm store, because the app
+ * is started without a shell and PATH resolution does not apply.
  */
-function writeLaunchScript({ app, logFile, stateDir }) {
-  const script = join(stateDir, 'launch.cmd')
-  const lines = [
-    '@echo off',
-    // An inherited value turns Electron into a plain Node process.
-    'set "ELECTRON_RUN_AS_NODE="',
-  ]
-  if (app.cwd)
-    lines.push(`cd /d "${app.cwd}"`)
-  lines.push(`${quoteCommand(app.command, app.args)} >> "${logFile}" 2>&1`)
-  writeFileSync(script, lines.join(String.fromCharCode(13, 10)) + String.fromCharCode(13, 10), 'utf8')
-  return script
+function resolveExecutable(app, config) {
+  const command = app.command
+  if (process.platform !== 'win32' || command === '')
+    return command
+  if (/^[a-z]:[\/]/i.test(command) || command.startsWith('\\'))
+    return command
+  const base = app.cwd || process.env.DSH_PROFILE_DIR || process.cwd()
+  if (/^electron(\.exe)?$/i.test(command)) {
+    const store = join(base, 'node_modules', '.pnpm')
+    try {
+      const hit = readdirSync(store).filter(name => name.startsWith('electron@')).sort().pop()
+      if (hit) {
+        const binary = join(store, hit, 'node_modules', 'electron', 'dist', 'electron.exe')
+        if (existsSync(binary))
+          return binary
+      }
+    }
+    catch { /* fall through to the raw command */ }
+  }
+  return join(base, command)
 }
 
-/** Absolute path to the command interpreter, since PATH may be trimmed. */
-function shellPath() {
-  if (process.env.ComSpec)
-    return process.env.ComSpec
-  const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\Windows'
-  return join(root, 'System32', 'cmd.exe')
-}
-
-/** Quote one argument for `cmd.exe /c`, which splits on spaces. */
+/** Quote one argument for `cmd.exe /c`, which splits on spaces. *//** Quote one argument for `cmd.exe /c`, which splits on spaces. */
 function quoteCommand(command, args) {
   const wrap = (value) => (/[\s"&<>|^]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
   return [command, ...args].map(wrap).join(' ')
@@ -663,36 +669,34 @@ export function apply(ctx, rawConfig) {
     // Electron refuses to expose its own module when this is inherited.
     delete env.ELECTRON_RUN_AS_NODE
 
-    // A `.CMD` shim needs a command interpreter, and the interpreter needs the
-    // batch file for the redirection: a quoted command line inside a quoted
-    // argument is what `cmd` fails to parse.
-    const script = process.platform === 'win32' ? writeLaunchScript({ app, logFile, stateDir }) : ''
-    const child = process.platform === 'win32'
-      ? spawn(shellPath(), ['/d', '/s', '/c', `"${script}"`], {
-          cwd: app.cwd || undefined,
-          detached: true,
-          env,
-          stdio: 'ignore',
-          windowsHide: true,
-          windowsVerbatimArguments: true,
-        })
-      : spawn(app.command, app.args, {
-          cwd: app.cwd || undefined,
-          detached: true,
-          env,
-          stdio: ['ignore', openSync(logFile, 'a'), openSync(logFile, 'a')],
-        })
+    // The executable is started directly, with piped output like the desktop
+    // pet does: a detached child without pipes is reaped by the host.
+    const logFd = openSync(logFile, 'a')
+    const child = spawn(resolveExecutable(app, config), app.args, {
+      cwd: app.cwd || undefined,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    child.stdout?.on('data', chunk => writeSync(logFd, chunk))
+    child.stderr?.on('data', chunk => writeSync(logFd, chunk))
+    child.once('exit', (code, signal) => {
+      try { closeSync(logFd) } catch { /* already closed */ }
+      if (petChild === child)
+        petChild = null
+      saved = saveState(config, { ...saved, pid: null, lastExit: describeExit(code, signal), lastExitAt: new Date().toISOString() })
+    })
 
     const spawnError = await new Promise((resolve) => {
       child.once('error', resolve)
-      setTimeout(() => resolve(null), 800)
+      setTimeout(() => resolve(null), 1200)
     })
     if (spawnError)
       throw new Error(`cannot start ${app.command}: ${spawnError.message}`)
     if (child.pid === undefined)
       throw new Error(`cannot start ${app.command}: no process id`)
 
-    child.unref()
+    child.unref?.()
     petChild = child
     saved = saveState(config, { ...saved, pid: child.pid })
     return { ok: true, pid: child.pid, log: logFile }
