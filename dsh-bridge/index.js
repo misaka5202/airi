@@ -39,7 +39,7 @@ export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
 /** Reported by the panel so a stale module is obvious. */
-const PACKAGE_VERSION = '0.3.4'
+const PACKAGE_VERSION = '0.3.5'
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -830,7 +830,10 @@ export function apply(ctx, rawConfig) {
         stopPet()
       else if (action === 'restart') {
         stopPet()
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        // The app holds a single-instance lock, so a new launch must wait until the old process is gone.
+        const deadline = Date.now() + 15000
+        while (saved.pid && isAlive(saved.pid) && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 300))
         await startPet()
       }
       else

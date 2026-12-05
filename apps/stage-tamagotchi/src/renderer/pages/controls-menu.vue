@@ -66,7 +66,6 @@ const anchorStyle = computed(() => {
     v-model:open="open"
     :side="request.side"
     :align="request.align"
-    :signing-in="request.signingIn"
     @action="chooseAction"
     @notifications-read="reportNotificationsRead"
     @closed="reportClosed(action)"

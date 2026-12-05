@@ -28,7 +28,6 @@ import {
 } from '../../../../shared/eventa'
 import { isControlsIslandConcealed } from './controls-island-visibility'
 import { useControlsIslandPlacement } from './use-controls-island-placement'
-import { useControlsIslandSignIn } from './use-controls-island-sign-in'
 
 interface Emits {
   /** Reports whether an active interaction must delay placement changes. */
@@ -73,7 +72,6 @@ const registerTooltipSurface = inject(backdropSurfaceHostKey, undefined)?.regist
 const menuOpen = ref(false)
 const openMenuWindow = useElectronEventaInvoke(electronControlsMenuOpen)
 const centerMainWindow = useElectronEventaInvoke(electronCenterMainWindow)
-const { signingIn, signIn } = useControlsIslandSignIn()
 
 // Unread Notifications are in the menu. The dot on the more button tells the user to open it.
 const inbox = useInboxStore()
@@ -93,7 +91,6 @@ async function openAppMenu() {
       anchor: { x, y, width, height },
       side: isLeft.value ? 'right' : 'left',
       align: isTop.value ? 'start' : 'end',
-      signingIn: signingIn.value,
     })
   }
   catch (error) {
@@ -104,9 +101,6 @@ async function openAppMenu() {
   }
 
   switch (action) {
-    case 'sign-in':
-      signIn()
-      break
     case 'open-hearing':
       openHearing()
       break

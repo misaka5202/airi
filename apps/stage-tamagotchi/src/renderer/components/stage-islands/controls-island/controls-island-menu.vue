@@ -6,13 +6,10 @@ import { useStopSpeakingButton } from '@proj-airi/stage-layouts/composables/useS
 import { InboxPanel } from '@proj-airi/stage-ui/components'
 import { useBackdropSurface } from '@proj-airi/stage-ui/composables/backdrop-surface'
 import { useAnalytics } from '@proj-airi/stage-ui/composables/use-analytics'
-import { useFluxStatus } from '@proj-airi/stage-ui/composables/use-flux-status'
-import { AIRI_FLUX_URL } from '@proj-airi/stage-ui/constants/public-links'
-import { useAuthStore } from '@proj-airi/stage-ui/stores/auth'
 import { useInboxStore } from '@proj-airi/stage-ui/stores/inbox'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useSettings } from '@proj-airi/stage-ui/stores/settings'
-import { Avatar, Badge, DropdownMenu, MenuItem, menuItemClasses, MenuRadioItem, MenuSeparator, MenuSwitchItem } from '@proj-airi/ui'
+import { Badge, DropdownMenu, MenuItem, menuItemClasses, MenuRadioItem, MenuSeparator, MenuSwitchItem } from '@proj-airi/ui'
 import { useNow } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from 'reka-ui'
@@ -31,8 +28,6 @@ const props = defineProps<{
   /** The menu opens beside the Island, away from the screen corner that the Island docks to. */
   side: 'left' | 'right'
   align: 'start' | 'end'
-  /** The main window started a sign-in that has not ended. */
-  signingIn: boolean
 }>()
 
 const emit = defineEmits<{
@@ -52,11 +47,6 @@ const { trackControlsIslandAction } = useAnalytics()
 const openSettings = useElectronEventaInvoke(electronOpenSettings)
 const quitApp = useElectronEventaInvoke(electronAppQuit)
 const requestNotice = useElectronEventaInvoke(noticeWindowEventa.openWindow)
-
-// Account: one row at the top, as an app menu shows who is signed in. The main window owns sign-in.
-const { isAuthenticated, user } = storeToRefs(useAuthStore())
-// The Flux line follows the shared rule: the Capacitor percent for a subscriber, otherwise the Flux balance.
-const { subscribed, low, valueLabel: fluxValue, icon: fluxIcon } = useFluxStatus()
 
 const inbox = useInboxStore()
 const { unread, messages, loading, error, hasMore, signedIn: inboxSignedIn } = storeToRefs(inbox)
@@ -154,7 +144,7 @@ async function setFadeOnHover(on: boolean) {
   trackControlsIslandAction({ action: on ? 'enable_fade_on_hover' : 'disable_fade_on_hover' })
 }
 
-function openSettingsAt(route: string, action: 'toggle_settings' | 'open_account' | 'open_subscription' | 'manage_profiles') {
+function openSettingsAt(route: string, action: 'toggle_settings' | 'manage_profiles') {
   trackControlsIslandAction({ action })
   openSettings({ route })
 }
@@ -213,45 +203,6 @@ useBackdropSurface(() => characterSurfaceAnchor.value?.closest<HTMLElement>('[ro
     </template>
 
     <span ref="menuSurfaceAnchor" aria-hidden="true" :class="['hidden']" />
-
-    <!-- Account -->
-    <MenuItem
-      v-if="isAuthenticated"
-      data-testid="controls-island-account"
-      :class="['py-2!']"
-      @select="openSettingsAt('/settings/account', 'open_account')"
-    >
-      <Avatar
-        :src="user?.image"
-        :seed="user?.id"
-        :class="['size-8 shrink-0 overflow-hidden rounded-full bg-primary-100 text-primary-600 dark:bg-primary-900/50 dark:text-primary-200']"
-      />
-      <span :class="['min-w-0 flex flex-1 flex-col gap-1']">
-        <span :class="['truncate font-semibold']">{{ user?.name }}</span>
-        <span
-          data-testid="controls-island-flux"
-          :class="[
-            'flex items-center gap-1 text-xs tabular-nums',
-            subscribed && low ? 'text-orange-600 dark:text-orange-300' : 'text-neutral-500 dark:text-neutral-400',
-          ]"
-        >
-          <span aria-hidden="true" :class="[fluxIcon, 'size-3.5 shrink-0']" />
-          {{ subscribed ? fluxValue : `${fluxValue} Flux` }}
-        </span>
-      </span>
-    </MenuItem>
-    <!-- The way to the Subscription page. The account row above already shows the Flux value. -->
-    <MenuItem
-      v-if="isAuthenticated"
-      data-testid="controls-island-subscription"
-      @select="openSettingsAt(AIRI_FLUX_URL, 'open_subscription')"
-    >
-      {{ t('settings.pages.flux.title') }}
-    </MenuItem>
-    <MenuItem v-else data-testid="controls-island-sign-in" :disabled="props.signingIn" @select="emit('action', 'sign-in')">
-      <span v-if="props.signingIn" aria-hidden="true" :class="['i-svg-spinners:ring-resize size-4 shrink-0 text-primary-500']" />
-      {{ props.signingIn ? t('tamagotchi.stage.controls-island.logging-in') : t('tamagotchi.stage.controls-island.sign-in') }}
-    </MenuItem>
 
     <DropdownMenuSub v-if="inboxSignedIn" v-model:open="notificationsOpen">
       <DropdownMenuSubTrigger data-testid="controls-island-notifications" :class="menuItemClasses">
