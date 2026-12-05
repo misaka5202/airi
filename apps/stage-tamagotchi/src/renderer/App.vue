@@ -8,6 +8,7 @@ import { artistrySyncConfig } from '@proj-airi/stage-shared'
 import { ToasterRoot } from '@proj-airi/stage-ui/components'
 import { updateModelAssetStatus, useInferencePreload } from '@proj-airi/stage-ui/composables'
 import { copyArrayBuffer } from '@proj-airi/stage-ui/libs/data-transfer'
+import { connectDshBridge } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
 import { usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
 import { initializeAnalytics } from '@proj-airi/stage-ui/libs/product-signals'
 import { isSherpawModelBundled, setSherpawModelAssetHost } from '@proj-airi/stage-ui/libs/providers/providers/sherpaw/model-assets'
@@ -313,6 +314,7 @@ function createFullStageRuntime() {
   return {
     async initialize() {
       initializeAnalytics()
+      await connectDshBridge()
       await authStore.initialize()
       await displayModelsStore.initialize()
       await cardStore.initialize()
