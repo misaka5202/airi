@@ -67,10 +67,13 @@ async function ensureDefaultWakeWord() {
  * component setup. This startup path runs after an `await`, so it writes the persisted keys instead.
  * A key that a user already set stays untouched.
  */
-const HEARING_DEFAULTS: Record<string, string> = {
+const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
   'settings/hearing/active-provider': 'sherpaw-transcription',
   'settings/hearing/active-model': 'sherpaw',
+  // Kokoro synthesizes on the device. The first sentence downloads the model and the chosen voice.
+  'settings/speech/enabled': 'true',
+  'settings/speech/active-provider': 'kokoro-local',
 }
 
 /**
@@ -83,7 +86,7 @@ function useDefaultTranscriber() {
     const storage = globalThis.localStorage
     if (!storage)
       return
-    for (const [key, value] of Object.entries(HEARING_DEFAULTS)) {
+    for (const [key, value] of Object.entries(AUDIO_DEFAULTS)) {
       if (!storage.getItem(key))
         storage.setItem(key, value)
     }

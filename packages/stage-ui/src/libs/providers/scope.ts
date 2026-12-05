@@ -22,6 +22,21 @@ export const CHAT_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
 ])
 
 /**
+ * Provider cards that exist to sell a hosted AIRI service.
+ *
+ * The trimmed client has no account, so a card that says "sign in to use" is a
+ * dead end. Its paid siblings stay, because a user who brings a key can still
+ * use them.
+ */
+export const HIDDEN_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
+  'official-provider',
+  'official-provider-speech',
+  'official-provider-speech-streaming',
+  'official-provider-transcription',
+  'official-provider-embedding',
+])
+
+/**
  * Drops cloud chat providers that the Harness bridge replaces.
  *
  * Category comes from {@link getProviderCategory}, the same function the
@@ -29,11 +44,14 @@ export const CHAT_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
  * the official provider declares `text-generation`, which that function maps
  * to `chat`.
  *
- * Every non-chat definition passes through, so the local speech and
- * transcription runtimes keep working.
+ * Every non-chat definition passes through except the hosted service cards in
+ * {@link HIDDEN_PROVIDER_IDS}, because the trimmed client has no account to
+ * sign in with.
  */
 export function scopeProviderDefinitions<TConfig>(definitions: readonly ProviderDefinition<TConfig>[]): ProviderDefinition<TConfig>[] {
   return definitions.filter((definition) => {
+    if (HIDDEN_PROVIDER_IDS.has(definition.id))
+      return false
     const isChat = getProviderCategory(definition.tasks) === 'chat'
     return !isChat || CHAT_PROVIDER_IDS.has(definition.id)
   })
