@@ -1,14 +1,14 @@
-name: DSH pet bundle
+name: DSH bridge bundle
 
 on:
   push:
     branches: [main, dsh-integration]
     paths:
-      - 'dsh-pet/**'
-      - '.github/workflows/dsh-pet.yml'
+      - 'dsh-bridge/**'
+      - '.github/workflows/dsh-bridge.yml'
   pull_request:
     paths:
-      - 'dsh-pet/**'
+      - 'dsh-bridge/**'
   workflow_dispatch:
 
 permissions:
@@ -20,21 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: dsh-pet
+        working-directory: dsh-bridge
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: dsh-pet/package-lock.json
-
-      - name: Install build tools
-        run: npm ci --no-audit --no-fund
-
-      - name: Bundling browser half
-        run: npm run build
 
       - name: Checking bundle syntax
         run: npm run check
@@ -43,22 +35,22 @@ jobs:
         run: npm test
 
       - name: Packing installable tarball
-        run: npm pack --silent
+        run: npm pack --silent --ignore-scripts
 
       - name: Verifying packaged files
         run: |
           set -euo pipefail
-          tgz=$(ls airi-dsh-pet-*.tgz)
+          tgz=$(ls airi-dsh-bridge-*.tgz)
           # List once. Reading the archive inside the loop hit SIGPIPE and
           # reported a false missing file.
           tar -tzf "$tgz" | sort > "$RUNNER_TEMP/files.txt"
           cat "$RUNNER_TEMP/files.txt"
-          for required in package/index.js package/client.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
+          for required in package/index.js package/openai.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
             grep -qx "$required" "$RUNNER_TEMP/files.txt" || { echo "missing $required"; exit 1; }
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: airi-dsh-pet
-          path: dsh-pet/airi-dsh-pet-*.tgz
+          name: airi-dsh-bridge
+          path: dsh-bridge/airi-dsh-bridge-*.tgz
           if-no-files-found: error
