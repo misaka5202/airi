@@ -338,7 +338,8 @@ export default defineConfig({
         extendRoute: settingsSearch.extendRoute,
       }),
 
-      VitePluginVueDevTools(),
+      // `VUE_DEVTOOLS=0` turns the in-app panel off. The panel covers the pet and its window.
+      ...(process.env.VUE_DEVTOOLS === '0' ? [] : [VitePluginVueDevTools()]),
 
       // https://github.com/JohnCampionJr/vite-plugin-vue-layouts
       Layouts({

@@ -395,7 +395,8 @@ export default defineConfig({
 
     // Browser tests mount short-lived apps. A delayed DevTools setup can run
     // after the test app is gone, so only load this plugin for the real app.
-    ...(env.VITEST ? [] : [VueDevTools()]),
+    // `VUE_DEVTOOLS=0` turns the in-app panel off.
+    ...(env.VITEST || process.env.VUE_DEVTOOLS === '0' ? [] : [VueDevTools()]),
 
     // Web exposes pinned remote models. The browser downloads only the selected model.
     // The wake word and voiceprint models download when their features first prepare.
