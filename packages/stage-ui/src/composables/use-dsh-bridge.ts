@@ -79,8 +79,8 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/speech/active-provider': 'kokoro-local',
   // A WASM quantization: the WebGPU ones need an adapter that a window may not have.
   'settings/speech/active-model': 'q8',
-  // A Mandarin female voice: the stock voices all read Chinese with a foreign accent.
-  'settings/speech/voice': 'zf_xiaobei',
+  // Kokoro 1.2.1 ships English voices only: any other id fails synthesis outright.
+  'settings/speech/voice': 'af_heart',
 }
 
 /**
@@ -91,7 +91,7 @@ const AUDIO_DEFAULTS: Record<string, string> = {
  * without one would list no usable model.
  */
 const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
-  'kokoro-local': { config: { model: 'q8', voiceId: 'zf_xiaobei' } },
+  'kokoro-local': { config: { model: 'q8', voiceId: 'af_heart' } },
   'sherpaw-transcription': { config: { model: 'paraformer-zh-en', modelLanguageFilter: 'zh', baseUrl: '' } },
 }
 
@@ -140,12 +140,15 @@ export function useDefaultTranscriber() {
       rows[id] = { ...current, id, definitionId: id, config: { ...current?.config, ...row.config }, status: 'configured', configuredBy: 'user' }
       changed = true
     }
-    // A record written before the Mandarin voice existed carries an empty voice.
+    // Kokoro 1.2.1 knows 28 English voices, so a record naming any other id fails synthesis.
     const kokoroRow = rows['kokoro-local'] as { config?: Record<string, unknown> } | undefined
-    if (kokoroRow && !kokoroRow.config?.voiceId) {
-      kokoroRow.config = { ...kokoroRow.config, voiceId: 'zf_xiaobei' }
+    const storedVoice = typeof kokoroRow?.config?.voiceId === 'string' ? kokoroRow.config.voiceId : ''
+    if (kokoroRow && !/^(?:a[fm]|bf|bm)_/u.test(storedVoice)) {
+      kokoroRow.config = { ...kokoroRow.config, voiceId: 'af_heart' }
       changed = true
     }
+    if (storage.getItem('settings/speech/voice') && !/^(?:a[fm]|bf|bm)_/u.test(storage.getItem('settings/speech/voice') ?? ''))
+      storage.setItem('settings/speech/voice', 'af_heart')
     if (changed)
       storage.setItem(PROVIDER_ROWS_KEY, JSON.stringify(rows))
 
