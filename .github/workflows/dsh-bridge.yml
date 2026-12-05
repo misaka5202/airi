@@ -45,7 +45,7 @@ jobs:
           # reported a false missing file.
           tar -tzf "$tgz" | sort > "$RUNNER_TEMP/files.txt"
           cat "$RUNNER_TEMP/files.txt"
-          for required in package/index.js package/openai.js package/ui.js package/client.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
+          for required in package/index.js package/openai.js package/client.js package/voices.js package/speech.js package/cordis.patch.yml package/icon.svg package/locale/zh.json package/docs/DETAIL.md; do
             grep -qx "$required" "$RUNNER_TEMP/files.txt" || { echo "missing $required"; exit 1; }
           done
 
