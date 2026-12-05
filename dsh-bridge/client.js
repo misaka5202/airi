@@ -260,6 +260,8 @@ var PANEL_CSS = `
 .airi-value { word-break: break-all; }
 .airi-input {
   flex: 1 1 240px;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 6px 9px;
   font: inherit;
   font-size: 13px;
@@ -324,6 +326,7 @@ var PANEL_CSS = `
   outline-offset: -2px;
 }
 .airi-voice-name {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -7,6 +7,9 @@ import { defineProvider } from '../registry'
 /** Default entry point of the local bridge that fronts GPT-SoVITS. */
 export const DSH_SPEECH_BASE_URL = 'http://127.0.0.1:5199/airi-pet/api/v1/'
 
+/** Voice id that asks the bridge for whatever the panel selected. */
+const DEFAULT_VOICE = 'default'
+
 /** Model id the bridge forwards; the bridge decides the real backend model. */
 const DEFAULT_MODEL = 'gpt-sovits'
 
@@ -37,7 +40,7 @@ export const providerDshSpeech = defineProvider({
   createProviderConfig: () => z.object({
     baseUrl: z.string().default(DSH_SPEECH_BASE_URL),
     model: z.string().default(DEFAULT_MODEL),
-    voice: z.string().default(''),
+    voice: z.string().default('default'),
   }),
   createProvider(config) {
     const baseURL = normalizeBaseUrl(config.baseUrl || DSH_SPEECH_BASE_URL)
@@ -57,7 +60,7 @@ export const providerDshSpeech = defineProvider({
               body = {}
             }
           }
-          const voice = typeof body.voice === 'string' && body.voice !== '' ? body.voice : config.voice
+          const voice = typeof body.voice === 'string' && body.voice !== '' ? body.voice : (config.voice || DEFAULT_VOICE)
           const next = { ...body, ...(voice ? { voice } : {}) }
           const response = await fetch(input, { ...init, body: JSON.stringify(next) })
           if (!response.ok) {

@@ -145,14 +145,22 @@ export function createCatalog({ readState, writeState }) {
       writeState({ currentVoice: id })
       return entry
     },
-    /** Resolve a request voice, falling back to the current selection. */
+    /**
+     * Resolve a request voice.
+     *
+     * `default` and an empty id mean "whatever the panel selected", so a stage
+     * app can speak without naming a voice it cannot know.
+     */
     async resolve(id) {
-      const wanted = typeof id === 'string' && id !== '' ? id : readState().currentVoice
+      const state = readState()
+      const wanted = typeof id === 'string' && id !== '' && id !== 'default' ? id : state.currentVoice
       if (!wanted)
         return null
       const local = localEntries().find(entry => entry.id === wanted)
       if (local)
         return local
+      if (wanted === state.currentVoice)
+        return null
       const remote = (await this.list({ q: wanted, source: 'huggingface' })).find(entry => entry.id === wanted)
       return remote ?? null
     },

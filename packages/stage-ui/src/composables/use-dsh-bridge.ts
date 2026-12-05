@@ -84,7 +84,8 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/speech/enabled': 'true',
   'settings/speech/active-provider': DSH_SPEECH_PROVIDER_ID,
   'settings/speech/active-model': DSH_SPEECH_MODEL_ID,
-  'settings/speech/voice': '',
+  // `default` asks the bridge for the voice its panel selected.
+  'settings/speech/voice': 'default',
 }
 
 /**
@@ -94,7 +95,7 @@ const AUDIO_DEFAULTS: Record<string, string> = {
  * The speech row points at the loopback bridge, which forwards to GPT-SoVITS.
  */
 const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
-  [DSH_SPEECH_PROVIDER_ID]: { config: { baseUrl: DSH_SPEECH_BASE_URL, model: DSH_SPEECH_MODEL_ID, voice: '' } },
+  [DSH_SPEECH_PROVIDER_ID]: { config: { baseUrl: DSH_SPEECH_BASE_URL, model: DSH_SPEECH_MODEL_ID, voice: 'default' } },
   'sherpaw-transcription': { config: { model: 'paraformer-zh-en', modelLanguageFilter: 'zh', baseUrl: '' } },
 }
 

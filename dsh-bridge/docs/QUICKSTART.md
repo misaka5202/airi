@@ -5,6 +5,19 @@ serves the model that the Harness selected as an OpenAI-compatible endpoint. The
 AIRI stage app is the other half: it owns the avatar, the settings pages, the
 chat, and the wake word.
 
+## Speech
+
+AIRI speaks through the bridge, and the bridge forwards to a local GPT-SoVITS
+server on `127.0.0.1:9880`. Start it before chatting:
+
+```bat
+D:iun_tts.bat
+```
+
+Register a voice in the AIRI bridge section (reference clip plus weight paths),
+and the speech module uses it. The default row in AIRI is `dsh-speech` with the
+voice `default`, which asks the bridge for the selected voice.
+
 ## 1. Load the bundle
 
 ```sh

@@ -71,3 +71,22 @@ The answer is plain text, ready for a TTS engine.
   bridge restarts.
 - Speech recognition stays on the speaker side. The bundle does not accept
   audio, only text and OpenAI chat bodies.
+
+## Local speech backend
+
+`POST /v1/audio/speech` forwards to a GPT-SoVITS server on `127.0.0.1:9880`.
+Start it once per session:
+
+```bat
+D:iun_tts.bat
+```
+
+The section's voice list holds the registered voices. A request with
+`"voice": "default"`, or no voice at all, uses the voice the section selected.
+`text_lang: auto` is the default: the bridge sends it first and retries with a
+detected language when the server rejects it, so a mixed Chinese and English
+line still speaks.
+
+A fresh install needs the reference clip and the weight paths for a voice.
+Register them once in the section, then AIRI synthesizes without any further
+setup.

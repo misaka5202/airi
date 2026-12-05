@@ -24,7 +24,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
+import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
 import { createSpeech } from './speech.js'
 import { createCatalog } from './voices.js'
 
@@ -802,6 +802,24 @@ export function apply(ctx, rawConfig) {
     tts: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, voice: catalog.current()?.id ?? null },
   })
 
+  /**
+   * Answer the preflight of a browser page and mark every reply with its origin.
+   * A route writes its own headers, so they arrive as `setHeader` before that.
+   */
+  const withCors = handler => (req, res) => {
+    const cors = corsHeaders(req, config.allowedOrigins)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors ?? {})
+      res.end()
+      return
+    }
+    if (cors) {
+      for (const [key, value] of Object.entries(cors))
+        res.setHeader(key, value)
+    }
+    return handler(req, res)
+  }
+
   // The panel is a Harness settings slot, so these routes carry JSON only.
   mount(`${ROUTE_BASE}/panel/state`, (req, res) => {
     if (req.method !== 'GET')
@@ -929,9 +947,9 @@ export function apply(ctx, rawConfig) {
 
   mount(`${ROUTE_BASE}/v1/models`, createModels(openAiDeps))
   mount(`${ROUTE_BASE}/v1/chat/completions`, createChatCompletions(openAiDeps))
-  mount(`${ROUTE_BASE}/v1/audio/speech`, speech.handler)
+  mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(speech.handler))
 
-  mount(`${ROUTE_BASE}/v1/audio/voices`, async (req, res) => {
+  mount(`${ROUTE_BASE}/v1/audio/voices`, withCors(async (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     let query
@@ -943,7 +961,7 @@ export function apply(ctx, rawConfig) {
     }
     const items = await catalog.list({ q: query.get('q') ?? '', source: query.get('source') ?? 'all' })
     sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, items })
-  })
+  }))
 
   if (config.port <= 0) {
     console.info('[airi-bridge] standalone listener disabled (port 0)')
