@@ -18,9 +18,14 @@
  * @module @airi-dsh/bridge
  */
 
+import { execFile, spawn } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
+import { UI_HTML } from './ui.js'
 
 /** Plugin id, must match the bundle row id in cordis.patch.yml. */
 export const name = 'airi-bridge'
@@ -33,6 +38,8 @@ export const name = 'airi-bridge'
 export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
+/** Reported by the panel so a stale module is obvious. */
+const PACKAGE_VERSION = '0.3.1'
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -62,6 +69,24 @@ const DEFAULT_CONFIG = {
   bridgeLoopbackOnly: true,
   /** Extra origins allowed to call the OpenAI-compatible surface. */
   allowedOrigins: [...DEFAULT_ALLOWED_ORIGINS],
+  /**
+   * Model this bridge forwards instead of the one the Harness has selected.
+   * Empty follows the Harness selection; the control panel rewrites this value
+   * at runtime and the persisted copy wins on the next start.
+   */
+  model: '',
+  /** Where the runtime state file lives. Empty means the Harness profile dir. */
+  stateDir: '',
+  /**
+   * The stage app this bridge starts on request. Disabled until a command is
+   * given, so a profile that never edits the config spawns nothing.
+   */
+  airi: {
+    enabled: false,
+    command: '',
+    args: [],
+    cwd: '',
+  },
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -82,6 +107,24 @@ function readConfig(raw) {
     config.bridgeToken = source.bridgeToken.trim()
   if (typeof source.bridgeLoopbackOnly === 'boolean')
     config.bridgeLoopbackOnly = source.bridgeLoopbackOnly
+  if (typeof source.model === 'string')
+    config.model = source.model.trim()
+  if (typeof source.stateDir === 'string')
+    config.stateDir = source.stateDir.trim()
+  if (source.airi && typeof source.airi === 'object') {
+    const airi = source.airi
+    config.airi = { ...config.airi }
+    if (typeof airi.enabled === 'boolean')
+      config.airi.enabled = airi.enabled
+    if (typeof airi.command === 'string')
+      config.airi.command = airi.command.trim()
+    if (typeof airi.cwd === 'string')
+      config.airi.cwd = airi.cwd.trim()
+    if (Array.isArray(airi.args))
+      config.airi.args = airi.args.filter((item) => typeof item === 'string')
+  }
+  if (config.airi.command === '')
+    config.airi.enabled = false
   if (Array.isArray(source.allowedOrigins)) {
     const extra = source.allowedOrigins.filter((item) => typeof item === 'string')
     config.allowedOrigins = [...new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra])]
@@ -201,8 +244,8 @@ function firstModelOf(provider) {
   return typeof first?.id === 'string' ? first.id : undefined
 }
 
-function modelSummary(harness) {
-  const route = currentRoute(harness)
+function modelSummary(harness, modelOverride) {
+  const route = currentRoute(harness, modelOverride)
   if (route.error)
     return { ok: false, error: route.error }
   let label = route.model
@@ -213,6 +256,120 @@ function modelSummary(harness) {
   }
   catch { /* keep the bare model id */ }
   return { ok: true, provider: route.provider, model: route.model, label, source: route.source }
+}
+
+/* ------------------------------------------------- runtime state, pet control */
+
+/** Persistent slice: the model override and the pid this bridge started. */
+function stateFileOf(config) {
+  const dir = config.stateDir !== ''
+    ? config.stateDir
+    : (process.env.DSH_PROFILE_DIR
+        ? join(process.env.DSH_PROFILE_DIR, 'airi-bridge')
+        : join(tmpdir(), 'airi-bridge'))
+  return join(dir, 'state.json')
+}
+
+function loadState(config) {
+  const file = stateFileOf(config)
+  const empty = { model: config.model, pid: null, airi: null, updatedAt: null }
+  try {
+    if (!existsSync(file))
+      return empty
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return {
+      model: typeof parsed?.model === 'string' ? parsed.model : empty.model,
+      pid: Number.isInteger(parsed?.pid) ? parsed.pid : null,
+      airi: parsed?.airi && typeof parsed.airi === 'object' ? parsed.airi : null,
+      updatedAt: parsed?.updatedAt ?? null,
+    }
+  }
+  catch {
+    return empty
+  }
+}
+
+function saveState(config, next) {
+  const file = stateFileOf(config)
+  const value = { ...next, updatedAt: new Date().toISOString() }
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${JSON.stringify(value, null, 2)}
+`, 'utf8')
+  }
+  catch (error) {
+    console.warn(`[airi-bridge] cannot persist state to ${file}: ${error?.message ?? error}`)
+  }
+  return value
+}
+
+/**
+ * A log file nothing else holds open.
+ *
+ * A launch that already exited can leave the previous file locked on Windows,
+ * and a redirection into a locked file makes `cmd` fail before it runs anything.
+ */
+function pickLogFile(stateDir) {
+  for (let index = 0; index < 10; index += 1) {
+    const candidate = join(stateDir, index === 0 ? 'airi.log' : `airi-${index}.log`)
+    try {
+      const fd = openSync(candidate, 'a')
+      closeSync(fd)
+      return candidate
+    }
+    catch {
+      continue
+    }
+  }
+  return join(stateDir, `airi-${Date.now()}.log`)
+}
+
+/**
+ * Command line and arguments that start the app outside the Harness job.
+ *
+ * The batch file keeps the redirection out of a nested quoted command line,
+ * and it clears `ELECTRON_RUN_AS_NODE`, which an inherited value would turn
+ * into a plain Node process with no `electron` module.
+ */
+function writeLaunchScript({ app, logFile, stateDir }) {
+  const script = join(stateDir, 'launch.cmd')
+  const lines = [
+    '@echo off',
+    // An inherited value turns Electron into a plain Node process.
+    'set "ELECTRON_RUN_AS_NODE="',
+  ]
+  if (app.cwd)
+    lines.push(`cd /d "${app.cwd}"`)
+  lines.push(`${quoteCommand(app.command, app.args)} >> "${logFile}" 2>&1`)
+  writeFileSync(script, lines.join(String.fromCharCode(13, 10)) + String.fromCharCode(13, 10), 'utf8')
+  return script
+}
+
+/** Absolute path to the command interpreter, since PATH may be trimmed. */
+function shellPath() {
+  if (process.env.ComSpec)
+    return process.env.ComSpec
+  const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\Windows'
+  return join(root, 'System32', 'cmd.exe')
+}
+
+/** Quote one argument for `cmd.exe /c`, which splits on spaces. */
+function quoteCommand(command, args) {
+  const wrap = (value) => (/[\s"&<>|^]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+  return [command, ...args].map(wrap).join(' ')
+}
+
+/** True when a pid still names a live process. */
+function isAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return false
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch {
+    return false
+  }
 }
 
 /**
@@ -338,6 +495,13 @@ export function apply(ctx, rawConfig) {
     webServer = undefined
   }
 
+  /** Runtime overrides: the control panel owns these, the config seeds them. */
+  let saved = loadState(config)
+  const setModel = (model) => {
+    saved = saveState(config, { ...saved, model })
+    return saved
+  }
+
   /** @type {Array<{ path: string, handler: (req: any, res: any) => any }>} */
   const routes = []
   const mount = (path, handler) => {
@@ -355,11 +519,11 @@ export function apply(ctx, rawConfig) {
   mount(`${ROUTE_BASE}/state`, (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
-    const model = modelSummary(resolveHarness())
+    const model = modelSummary(resolveHarness(), saved.model)
     sendJson(res, 200, {
       ok: true,
       model,
-      bridgeBaseUrl: `http://${config.host}:${config.port}/v1/`,
+      bridgeBaseUrl: `http://${config.host}:${boundPort}/v1/`,
       persona: config.persona === '' ? null : config.persona,
     })
   })
@@ -367,7 +531,7 @@ export function apply(ctx, rawConfig) {
   mount(`${ROUTE_BASE}/models`, (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
-    const current = modelSummary(resolveHarness())
+    const current = modelSummary(resolveHarness(), saved.model)
     let providers = []
     try {
       providers = (harness.llm?.listProviders?.() ?? []).map((entry) => ({
@@ -398,7 +562,7 @@ export function apply(ctx, rawConfig) {
     if (messages.length === 0 || messages[messages.length - 1].role !== 'user')
       return sendJson(res, 400, { ok: false, error: 'last-message-must-be-user' })
 
-    const route = currentRoute(resolveHarness())
+    const route = currentRoute(resolveHarness(), saved.model)
     if (route.error)
       return sendJson(res, 503, { ok: false, error: route.error })
 
@@ -430,7 +594,7 @@ export function apply(ctx, rawConfig) {
     if (text === '')
       return sendJson(res, 400, { ok: false, error: 'empty-text' })
 
-    const route = currentRoute(resolveHarness())
+    const route = currentRoute(resolveHarness(), saved.model)
     if (route.error)
       return sendJson(res, 503, { ok: false, error: route.error })
 
@@ -448,10 +612,231 @@ export function apply(ctx, rawConfig) {
     }
   })
 
+  // Local process control for the stage app. A bridge without a configured
+  // command stays passive: it never spawns anything on its own.
+  let petChild
+  /**
+   * Launch settings, with a value the panel saved winning over the static row
+   * config so a checkout path never has to live in the repository.
+   */
+  const airiConfig = () => {
+    const merged = { ...config.airi, ...(saved.airi ?? {}) }
+    merged.args = Array.isArray(merged.args) ? merged.args.filter((item) => typeof item === 'string') : []
+    merged.cwd = typeof merged.cwd === 'string' ? merged.cwd : ''
+    merged.command = typeof merged.command === 'string' ? merged.command : ''
+    merged.enabled = merged.command !== '' && merged.enabled !== false
+    return merged
+  }
+
+  const petLivePid = () => {
+    if (petChild && petChild.exitCode === null && petChild.pid)
+      return petChild.pid
+    if (isAlive(saved.pid))
+      return saved.pid
+    return null
+  }
+
+  const petStatus = () => {
+    const pid = petLivePid()
+    const app = airiConfig()
+    return {
+      enabled: app.enabled,
+      running: pid !== null,
+      pid,
+      command: app.command || null,
+      args: app.args,
+      cwd: app.cwd || null,
+    }
+  }
+
+  const startPet = async () => {
+    if (petLivePid() !== null)
+      return { ok: true, already: true }
+    const app = airiConfig()
+    if (!app.enabled)
+      throw new Error('airi-command-not-configured')
+
+    const stateDir = dirname(stateFileOf(config))
+    mkdirSync(stateDir, { recursive: true })
+    const logFile = pickLogFile(stateDir)
+    const env = { ...process.env }
+    // Electron refuses to expose its own module when this is inherited.
+    delete env.ELECTRON_RUN_AS_NODE
+
+    // A `.CMD` shim needs a command interpreter, and the interpreter needs the
+    // batch file for the redirection: a quoted command line inside a quoted
+    // argument is what `cmd` fails to parse.
+    const script = process.platform === 'win32' ? writeLaunchScript({ app, logFile, stateDir }) : ''
+    const child = process.platform === 'win32'
+      ? spawn(shellPath(), ['/d', '/s', '/c', `"${script}"`], {
+          cwd: app.cwd || undefined,
+          detached: true,
+          env,
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        })
+      : spawn(app.command, app.args, {
+          cwd: app.cwd || undefined,
+          detached: true,
+          env,
+          stdio: ['ignore', openSync(logFile, 'a'), openSync(logFile, 'a')],
+        })
+
+    const spawnError = await new Promise((resolve) => {
+      child.once('error', resolve)
+      setTimeout(() => resolve(null), 800)
+    })
+    if (spawnError)
+      throw new Error(`cannot start ${app.command}: ${spawnError.message}`)
+    if (child.pid === undefined)
+      throw new Error(`cannot start ${app.command}: no process id`)
+
+    child.unref()
+    petChild = child
+    saved = saveState(config, { ...saved, pid: child.pid })
+    return { ok: true, pid: child.pid, log: logFile }
+  }
+
+  const stopPet = () => {
+    const pid = petLivePid()
+    if (pid === null)
+      return { ok: true, running: false }
+    try {
+      if (process.platform === 'win32')
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => {})
+      else
+        process.kill(-pid, 'SIGTERM')
+    }
+    catch (error) {
+      console.warn(`[airi-bridge] cannot stop ${pid}: ${error?.message ?? error}`)
+    }
+    petChild = undefined
+    saved = saveState(config, { ...saved, pid: null })
+    return { ok: true, running: false }
+  }
+
+  /**
+   * Providers the registry knows, plus every model id it can name.
+   *
+   * A provider loads its model list on demand, so the registry often reports an
+   * empty array. The panel therefore accepts a typed id as well as a listed one.
+   */
+  const modelChoices = () => {
+    const llm = harness.llm
+    const choices = []
+    let providers = []
+    try {
+      providers = typeof llm?.listProviders === 'function' ? (llm.listProviders() ?? []) : []
+    }
+    catch {
+      providers = []
+    }
+    for (const provider of providers) {
+      const providerName = provider?.name ?? provider?.id
+      for (const model of Array.isArray(provider?.models) ? provider.models : []) {
+        const id = typeof model === 'string' ? model : model?.id
+        if (id)
+          choices.push({ id, label: providerName ? `${providerName} · ${id}` : id, provider: provider?.id ?? null })
+      }
+    }
+    return { providers: providers.map((entry) => ({ id: entry?.id ?? null, name: entry?.name ?? entry?.id ?? null })), choices }
+  }
+
+  const uiState = () => ({
+    ok: true,
+    version: PACKAGE_VERSION,
+    model: saved.model,
+    providers: modelChoices().providers,
+    models: modelChoices().choices,
+    current: modelSummary(resolveHarness(), saved.model),
+    persona: config.persona === '' ? null : config.persona,
+    bridgeBaseUrl: `http://${config.host}:${boundPort}/v1/`,
+    airi: petStatus(),
+  })
+
+  const sendHtml = (res, status, html) => {
+    const body = Buffer.from(html, 'utf8')
+    res.writeHead(status, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': String(body.byteLength),
+      'cache-control': 'no-store',
+    })
+    res.end(body)
+  }
+
+  mount(`${ROUTE_BASE}/ui`, (req, res) => {
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    sendHtml(res, 200, UI_HTML)
+  })
+
+  mount(`${ROUTE_BASE}/ui/state`, (req, res) => {
+    if (req.method !== 'GET')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    sendJson(res, 200, uiState())
+  })
+
+  mount(`${ROUTE_BASE}/ui/model`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    const requested = typeof body?.model === 'string' ? body.model.trim() : ''
+    setModel(requested)
+    sendJson(res, 200, uiState())
+  })
+
+  mount(`${ROUTE_BASE}/ui/airi`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    const action = body?.action
+    if (action === 'configure') {
+      const command = typeof body?.command === 'string' ? body.command.trim() : ''
+      if (command === '')
+        return sendJson(res, 400, { ok: false, error: 'empty-command' })
+      const args = Array.isArray(body?.args) ? body.args.filter((item) => typeof item === 'string') : []
+      const cwd = typeof body?.cwd === 'string' ? body.cwd.trim() : ''
+      saved = saveState(config, { ...saved, airi: { enabled: true, command, args, cwd, source: 'panel' } })
+      return sendJson(res, 200, uiState())
+    }
+
+    try {
+      if (action === 'start')
+        await startPet()
+      else if (action === 'stop')
+        stopPet()
+      else if (action === 'restart') {
+        stopPet()
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        await startPet()
+      }
+      else
+        return sendJson(res, 400, { ok: false, error: 'unknown-action' })
+    }
+    catch (error) {
+      return sendJson(res, 409, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    sendJson(res, 200, uiState())
+  })
+
   // OpenAI-compatible surface: any OpenAI client reaches the Harness model
   // through one base URL, so no client keeps its own provider settings.
   const openAiDeps = {
-    resolveRoute: (modelOverride) => currentRoute(resolveHarness(), modelOverride),
+    resolveRoute: (modelOverride) => currentRoute(resolveHarness(), modelOverride || saved.model),
     persona: config.persona,
     allowedOrigins: config.allowedOrigins,
   }
@@ -473,6 +858,10 @@ export function apply(ctx, rawConfig) {
     ['/models', `${ROUTE_BASE}/models`],
     ['/chat', `${ROUTE_BASE}/chat`],
     ['/state', `${ROUTE_BASE}/state`],
+    ['/ui', `${ROUTE_BASE}/ui`],
+    ['/ui/state', `${ROUTE_BASE}/ui/state`],
+    ['/ui/model', `${ROUTE_BASE}/ui/model`],
+    ['/ui/airi', `${ROUTE_BASE}/ui/airi`],
   ])
 
   const recentRequests = []
@@ -492,8 +881,13 @@ export function apply(ctx, rawConfig) {
     if (recentRequests.length > 40)
       recentRequests.splice(0, recentRequests.length - 40)
 
+    // A browser on the bridge port gets the control panel, not raw JSON.
+    if (path === '/' && req.method === 'GET' && String(req.headers?.accept ?? '').includes('text/html')) {
+      return sendHtml(res, 200, UI_HTML)
+    }
+
     if (path === '/' || path === '/health') {
-      const model = modelSummary(resolveHarness())
+      const model = modelSummary(resolveHarness(), saved.model)
       const origin = req.headers?.origin
       const headers = origin && (config.allowedOrigins.includes(origin) || isLoopbackOrigin(origin))
         ? {
@@ -514,7 +908,7 @@ export function apply(ctx, rawConfig) {
       }
       return sendJson(res, 200, {
         ok: true,
-        bridge: `http://${config.host}:${config.port}/v1/`,
+        bridge: `http://${config.host}:${boundPort}/v1/`,
         ...model,
       }, headers)
     }
@@ -530,21 +924,41 @@ export function apply(ctx, rawConfig) {
     return route.handler(req, res)
   })
 
-  server.on('error', (error) => {
-    console.warn(`[airi-bridge] cannot listen on ${config.host}:${config.port}: ${error?.message ?? error}`)
-  })
+  /** Port the listener actually owns, which a stale instance can move up. */
+  let boundPort = config.port
 
-  server.listen(config.port, config.host, () => {
-    console.info(`[airi-bridge] OpenAI-compatible bridge: http://${config.host}:${config.port}/v1/`)
-    const model = modelSummary(resolveHarness())
+  const describe = () => {
+    const model = modelSummary(resolveHarness(), saved.model)
     if (model.ok)
       console.info(`[airi-bridge] serving model ${model.label}`)
     else
       console.info(`[airi-bridge] no model selected yet: ${model.error}`)
-  })
+  }
+
+  // A reload can leave the previous listener holding the port for a moment, so
+  // the bridge moves to the next one instead of disappearing.
+  const attemptListen = (port, attempt) => {
+    server.once('error', (error) => {
+      if (error?.code === 'EADDRINUSE' && attempt < 9) {
+        console.warn(`[airi-bridge] port ${port} is taken, trying ${port + 1}`)
+        attemptListen(port + 1, attempt + 1)
+        return
+      }
+      console.warn(`[airi-bridge] cannot listen on ${config.host}:${port}: ${error?.message ?? error}`)
+    })
+    server.listen(port, config.host, () => {
+      boundPort = server.address()?.port ?? port
+      console.info(`[airi-bridge] OpenAI-compatible bridge: http://${config.host}:${boundPort}/v1/`)
+      console.info(`[airi-bridge] control panel: http://${config.host}:${boundPort}/ui`)
+      describe()
+    })
+  }
+
+  attemptListen(config.port, 0)
 
   ctx.effect(() => () => {
     try {
+      server.closeAllConnections?.()
       server.close()
     }
     catch { /* already closed */ }

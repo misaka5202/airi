@@ -162,6 +162,36 @@ check(
 const missing = await fetch(`${base}/nope`)
 check('unknown path is a 404', missing.status === 404, String(missing.status))
 
+const panel = await fetch(`${base}/ui`)
+const panelText = await panel.text()
+check('the control panel is served as html', panel.status === 200 && panelText.includes('AIRI bridge'), String(panel.status))
+
+const panelState = await (await fetch(`${base}/ui/state`)).json()
+check('the panel state lists the model choices', Array.isArray(panelState.models), JSON.stringify(panelState.models ?? null))
+
+const pinned = await (await fetch(`${base}/ui/model`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ model: 'selftest-model' }),
+})).json()
+check('the panel pins the model it was given', pinned.model === 'selftest-model', String(pinned.model))
+
+const forwarded = await (await fetch(`${base}/health`)).json()
+check('the pinned model is the one served', forwarded.model === 'selftest-model', String(forwarded.model))
+
+await fetch(`${base}/ui/model`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ model: '' }),
+})
+
+const petAction = await (await fetch(`${base}/ui/airi`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ action: 'start' }),
+})).json()
+check('a bridge without a command refuses to start the app', petAction.error === 'airi-command-not-configured', JSON.stringify(petAction.error ?? null))
+
 for (const dispose of disposers)
   dispose()
 

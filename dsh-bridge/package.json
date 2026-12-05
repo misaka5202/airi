@@ -1,12 +1,13 @@
 {
   "name": "@airi-dsh/bridge",
-  "version": "0.2.3",
+  "version": "0.3.1",
   "description": "OpenAI-compatible bridge that serves the DeepSeek Harness model to an AIRI stage app, with no client-side model configuration.",
   "type": "module",
   "license": "MIT",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
@@ -14,6 +15,8 @@
   "files": [
     "index.js",
     "openai.js",
+    "ui.js",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
@@ -21,7 +24,8 @@
     "README.md"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check openai.js",
+    "check": "node --check index.js && node --check openai.js && node --check client.js",
+    "build:client": "node scripts/build-client.mjs",
     "test": "node scripts/selftest.mjs",
     "prepack": "npm run check && npm test"
   },
@@ -35,6 +39,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "icon": "icon.svg"
