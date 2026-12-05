@@ -19,7 +19,7 @@ import { MotionPlugin } from '@vueuse/motion'
 import { createPinia } from 'pinia'
 import { setupLayouts } from 'virtual:generated-layouts'
 import { createApp } from 'vue'
-import { connectDshBridge } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
+import { connectDshBridge, useDefaultTranscriber } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { handleHotUpdate, routes } from 'vue-router/auto-routes'
 
@@ -95,6 +95,9 @@ if (import.meta.hot) {
       router.addRoute(route)
   })
 }
+
+// Runs before any store reads the persisted settings, so the audio modules start configured.
+useDefaultTranscriber()
 
 const app = createApp(App)
 startErrorReporting(app, () => useSettingsAnalytics(pinia).analyticsEnabled, async (options) => {

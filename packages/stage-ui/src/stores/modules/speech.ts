@@ -578,6 +578,15 @@ export const useSpeechStore = defineStore('speech', () => {
     await Promise.resolve()
     if (stale)
       return
+    // The model picker reads this store, and a provider that nothing selected yet has no cached list.
+    if (providersStore.supportsModelListing(newProvider) && providersStore.getModelsForProvider(newProvider).length === 0) {
+      try {
+        await providersStore.fetchModelsForProvider(newProvider)
+      }
+      catch (error) {
+        console.error('Failed to load speech models:', error)
+      }
+    }
     await useSpeechStore(pinia).loadVoicesForProvider(newProvider, newModel || undefined)
     // Don't reset voice settings when changing providers to allow for persistence
   }, {

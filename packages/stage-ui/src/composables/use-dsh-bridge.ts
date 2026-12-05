@@ -74,22 +74,74 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   // Kokoro synthesizes on the device. The first sentence downloads the model and the chosen voice.
   'settings/speech/enabled': 'true',
   'settings/speech/active-provider': 'kokoro-local',
+  // A WASM quantization: the WebGPU ones need an adapter that a window may not have.
+  'settings/speech/active-model': 'q8',
 }
+
+/**
+ * Provider rows the audio modules need, written as persisted records.
+ *
+ * A row carries the config the provider reads, so a model picker has something to resolve.
+ * Kokoro defaults to a WASM quantization: the WebGPU one needs a GPU adapter, and a window
+ * without one would list no usable model.
+ */
+const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
+  'kokoro-local': { config: { model: 'q8', voiceId: '' } },
+  'sherpaw-transcription': { config: { model: 'sherpaw', modelLanguageFilter: 'zh', baseUrl: '' } },
+}
+
+const PROVIDER_ROWS_KEY = 'settings/providers/configured'
+/** Only added providers load a model list and appear in the module pickers. */
+const ADDED_PROVIDERS_KEY = 'settings/providers/added'
+
+/** Rows left by an earlier wiring that no longer has a provider to answer them. */
+const STALE_PROVIDER_ROWS = ['vision-dsh']
 
 /**
  * Speak to the pet without a speech provider account.
  *
- * Sherpaw runs the recognition locally, so hearing works on a fresh install.
+ * Sherpaw recognizes and Kokoro synthesizes, both on the device, so a fresh install listens
+ * and speaks. Existing keys and rows stay untouched.
  */
-function useDefaultTranscriber() {
+export function useDefaultTranscriber() {
   try {
     const storage = globalThis.localStorage
     if (!storage)
       return
+
     for (const [key, value] of Object.entries(AUDIO_DEFAULTS)) {
       if (!storage.getItem(key))
         storage.setItem(key, value)
     }
+
+    const rows = JSON.parse(storage.getItem(PROVIDER_ROWS_KEY) || '{}') as Record<string, unknown>
+    let changed = false
+    for (const id of STALE_PROVIDER_ROWS) {
+      if (id in rows) {
+        delete rows[id]
+        changed = true
+      }
+    }
+    for (const [id, row] of Object.entries(AUDIO_PROVIDER_ROWS)) {
+      const current = rows[id] as { config?: Record<string, unknown>, status?: string } | undefined
+      if (current?.status === 'configured')
+        continue
+      rows[id] = { ...current, id, definitionId: id, config: { ...current?.config, ...row.config }, status: 'configured', configuredBy: 'user' }
+      changed = true
+    }
+    if (changed)
+      storage.setItem(PROVIDER_ROWS_KEY, JSON.stringify(rows))
+
+    const added = JSON.parse(storage.getItem(ADDED_PROVIDERS_KEY) || '{}') as Record<string, boolean>
+    let addedChanged = false
+    for (const id of ['kokoro-local', 'sherpaw-transcription']) {
+      if (!added[id]) {
+        added[id] = true
+        addedChanged = true
+      }
+    }
+    if (addedChanged)
+      storage.setItem(ADDED_PROVIDERS_KEY, JSON.stringify(added))
   }
   catch (error) {
     console.warn('[dsh-bridge] transcription setup skipped:', error)

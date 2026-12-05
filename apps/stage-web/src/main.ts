@@ -1,4 +1,5 @@
 import type { Plugin } from 'vue'
+import { useDefaultTranscriber } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
 import type { Router, RouteRecordRaw } from 'vue-router'
 
 import Tres from '@tresjs/core'
@@ -78,6 +79,9 @@ router.beforeEach((to, from) => {
 router.afterEach(() => {
   NProgress.done()
 })
+
+// Runs before any store reads the persisted settings, so the audio modules start configured.
+useDefaultTranscriber()
 
 const app = createApp(App)
 startErrorReporting(app, () => useSettingsAnalytics(pinia).analyticsEnabled, async (options) => {
