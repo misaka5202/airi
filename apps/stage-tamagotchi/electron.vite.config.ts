@@ -379,7 +379,7 @@ export default defineConfig({
         models: [...sherpawModels, kwsModel, speakerModel],
         // A pre-filled `.cache/sherpaw` serves the models without a network, which the first run needs.
         developmentModels: [paraformerBilingualZhEn, kwsModel, speakerModel],
-        bundledModels: env.SHERPAW_BUNDLE_MODELS === 'true' ? [xAsrBilingualZhEnInt8, kwsModel, speakerModel] : [kwsModel, speakerModel],
+        bundledModels: env.SHERPAW_BUNDLE_MODELS === 'true' ? [paraformerBilingualZhEn, xAsrBilingualZhEnInt8, kwsModel, speakerModel] : [paraformerBilingualZhEn, kwsModel, speakerModel],
         cacheDir: sharedCacheDir,
         endpoint: sherpawModelEndpoint,
       }),

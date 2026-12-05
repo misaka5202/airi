@@ -39,7 +39,7 @@ export const inject = []
 
 const ROUTE_BASE = '/airi-pet/api'
 /** Reported by the panel so a stale module is obvious. */
-const PACKAGE_VERSION = '0.3.3'
+const PACKAGE_VERSION = '0.3.4'
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -83,6 +83,7 @@ const DEFAULT_CONFIG = {
    */
   airi: {
     enabled: false,
+    proxy: '',
     command: '',
     args: [],
     cwd: '',
@@ -666,6 +667,10 @@ export function apply(ctx, rawConfig) {
     mkdirSync(stateDir, { recursive: true })
     const logFile = pickLogFile(stateDir)
     const env = { ...process.env }
+    // The launched app downloads models at runtime, and it does not inherit a
+    // system proxy, so the panel can pass one in.
+    if (app.proxy)
+      Object.assign(env, { HTTP_PROXY: app.proxy, HTTPS_PROXY: app.proxy, http_proxy: app.proxy, https_proxy: app.proxy })
     // Electron refuses to expose its own module when this is inherited.
     delete env.ELECTRON_RUN_AS_NODE
 
@@ -813,7 +818,8 @@ export function apply(ctx, rawConfig) {
         return sendJson(res, 400, { ok: false, error: 'empty-command' })
       const args = Array.isArray(body?.args) ? body.args.filter((item) => typeof item === 'string') : []
       const cwd = typeof body?.cwd === 'string' ? body.cwd.trim() : ''
-      saved = saveState(config, { ...saved, airi: { enabled: true, command, args, cwd, source: 'panel' } })
+      const proxy = typeof body?.proxy === 'string' ? body.proxy.trim() : (saved.airi?.proxy ?? '')
+      saved = saveState(config, { ...saved, airi: { enabled: true, command, args, cwd, proxy, source: 'panel' } })
       return sendJson(res, 200, uiState())
     }
 

@@ -67,10 +67,13 @@ async function ensureDefaultWakeWord() {
  * component setup. This startup path runs after an `await`, so it writes the persisted keys instead.
  * A key that a user already set stays untouched.
  */
+/** A model id that no transcription provider defines, kept only to repair stored records. */
+const INVALID_TRANSCRIBER_MODEL = 'sherpaw'
+
 const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
   'settings/hearing/active-provider': 'sherpaw-transcription',
-  'settings/hearing/active-model': 'sherpaw',
+  'settings/hearing/active-model': 'paraformer-zh-en',
   // Kokoro synthesizes on the device. The first sentence downloads the model and the chosen voice.
   'settings/speech/enabled': 'true',
   'settings/speech/active-provider': 'kokoro-local',
@@ -87,7 +90,7 @@ const AUDIO_DEFAULTS: Record<string, string> = {
  */
 const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
   'kokoro-local': { config: { model: 'q8', voiceId: '' } },
-  'sherpaw-transcription': { config: { model: 'sherpaw', modelLanguageFilter: 'zh', baseUrl: '' } },
+  'sherpaw-transcription': { config: { model: 'paraformer-zh-en', modelLanguageFilter: 'zh', baseUrl: '' } },
 }
 
 const PROVIDER_ROWS_KEY = 'settings/providers/configured'
@@ -113,6 +116,12 @@ export function useDefaultTranscriber() {
       if (!storage.getItem(key))
         storage.setItem(key, value)
     }
+    // An earlier default named a model the transcriber does not offer, and the
+    // provider rejects the whole record, so the value is repaired in place.
+    for (const [key, value] of Object.entries(AUDIO_DEFAULTS)) {
+      if (storage.getItem(key) === INVALID_TRANSCRIBER_MODEL)
+        storage.setItem(key, value)
+    }
 
     const rows = JSON.parse(storage.getItem(PROVIDER_ROWS_KEY) || '{}') as Record<string, unknown>
     let changed = false
@@ -124,7 +133,7 @@ export function useDefaultTranscriber() {
     }
     for (const [id, row] of Object.entries(AUDIO_PROVIDER_ROWS)) {
       const current = rows[id] as { config?: Record<string, unknown>, status?: string } | undefined
-      if (current?.status === 'configured')
+      if (current?.status === 'configured' && current.config?.model !== INVALID_TRANSCRIBER_MODEL)
         continue
       rows[id] = { ...current, id, definitionId: id, config: { ...current?.config, ...row.config }, status: 'configured', configuredBy: 'user' }
       changed = true
