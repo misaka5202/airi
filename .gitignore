@@ -161,3 +161,6 @@ apps/*/src/renderer/public/sherpaw/
 
 # Vieval caches and report artifacts
 .vieval
+
+# AIRI stage build embedded by dsh-bridge experiments
+apps/stage-web/dist-embed/

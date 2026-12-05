@@ -67,7 +67,8 @@ let router: Router
 if (isEnvTruthy(import.meta.env.VITE_APP_TARGET_HUGGINGFACE_SPACE))
   router = createRouter({ routes: routeRecords, history: createWebHashHistory() })
 else
-  router = createRouter({ routes: routeRecords, history: createWebHistory() })
+  // The base path follows the build so a host can mount the app under a prefix.
+  router = createRouter({ routes: routeRecords, history: createWebHistory(import.meta.env.BASE_URL) })
 
 router.beforeEach((to, from) => {
   if (to.path !== from.path)

@@ -1,0 +1,21 @@
+# AIRI bridge bundle: inserts the host row that serves the Harness model over
+# an OpenAI-compatible HTTP surface. The plugin has no client half, so nothing
+# is drawn inside the Harness UI.
+- insert:
+    - id: airi-bridge
+      name: '@airi-dsh/bridge'
+      config:
+        # Standalone loopback listener. The stage app needs a stable base URL
+        # and the Harness web port changes on every launch.
+        port: 5199
+        host: 127.0.0.1
+        # Empty keeps the prompt under the stage app's control: characters,
+        # memory and system prompts all live in AIRI.
+        persona: ''
+        # Turns a stateless caller may replay.
+        maxHistory: 20
+        # Reject speaker-bridge calls from outside this machine.
+        bridgeLoopbackOnly: true
+        # Origins allowed to call the OpenAI-compatible surface. The stage app
+        # dev server and preview server are allowed by default.
+        allowedOrigins: []

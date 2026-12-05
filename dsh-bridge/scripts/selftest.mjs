@@ -1,0 +1,149 @@
+/**
+ * Offline self-test for the bridge host half.
+ *
+ * Builds a fake Cordis context and a fake model layer, starts the real plugin
+ * (standalone listener), then drives it over HTTP. This proves the route
+ * logic, the SSE framing, the OpenAI-compatible translation, and the promise
+ * that an empty persona adds no system prompt.
+ *
+ * Run with `node scripts/selftest.mjs`.
+ */
+import { apply } from '../index.js'
+
+const PORT = 5199
+
+/** Every `system` value the fake model received, in call order. */
+const systemSeen = []
+
+const fakeLlm = {
+  listProviders: () => [{ id: 'fake-provider', name: 'Fake provider', models: ['fake-model'] }],
+  async* stream(options) {
+    if (!options?.messages?.length)
+      throw new Error('no messages')
+    systemSeen.push('system' in options ? options.system : null)
+    yield { type: 'text-delta', index: 0, text: '你好' }
+    yield { type: 'text-delta', index: 0, text: '，我是桌宠' }
+    yield { type: 'usage', usage: { inputTokens: 3, outputTokens: 4, totalTokens: 7 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  },
+}
+
+const disposers = []
+const ctx = {
+  effect(fn, label) {
+    const disposer = fn()
+    if (typeof disposer === 'function')
+      disposers.push(disposer)
+    return disposer ?? (() => {})
+  },
+  get(name) {
+    if (name === 'llm')
+      return fakeLlm
+    if (name === 'agentDefaultModel')
+      return { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) }
+    return undefined
+  },
+}
+
+apply(ctx, { port: PORT })
+
+const base = `http://127.0.0.1:${PORT}`
+
+// The listener needs one tick before the first request.
+await new Promise(resolve => setTimeout(resolve, 250))
+
+const checks = []
+const check = (name, ok, detail = '') => checks.push({ name, ok, detail })
+
+const post = (path, body, headers = {}) => fetch(base + path, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...headers },
+  body: JSON.stringify(body),
+})
+
+const health = await (await fetch(`${base}/health`)).json()
+check('health reports the harness model', health.model === 'fake-model', JSON.stringify(health))
+check('health reports the bridge base url', String(health.bridge).endsWith('/v1/'), health.bridge)
+
+const models = await (await fetch(`${base}/v1/models`)).json()
+check('openai models list', models.data?.[0]?.id === 'fake-model', JSON.stringify(models))
+
+const completion = await (await post('/v1/chat/completions', {
+  model: 'fake-model',
+  messages: [{ role: 'user', content: '你好' }],
+})).json()
+check('openai completion content', completion.choices?.[0]?.message?.content === '你好，我是桌宠', JSON.stringify(completion.choices))
+check(
+  'completion reports the harness token usage',
+  completion.usage?.prompt_tokens === 3 && completion.usage?.completion_tokens === 4,
+  JSON.stringify(completion.usage),
+)
+
+const streamed = await (await post('/v1/chat/completions', {
+  model: 'fake-model',
+  stream: true,
+  stream_options: { include_usage: true },
+  messages: [{ role: 'user', content: '你好' }],
+})).text()
+check('openai stream deltas', streamed.includes('"object":"chat.completion.chunk"'), streamed.slice(0, 120))
+check('openai stream carries usage', streamed.includes('"usage"'), streamed.slice(-200))
+check('openai stream terminator', streamed.trimEnd().endsWith('data: [DONE]'), streamed.slice(-40))
+
+check(
+  'an empty persona sends no system prompt',
+  systemSeen.length > 0 && systemSeen.every(value => value == null),
+  JSON.stringify(systemSeen),
+)
+
+const forced = await (await post('/v1/chat/completions', {
+  model: 'fake-model',
+  messages: [{ role: 'system', content: '你是猫娘' }, { role: 'user', content: '你好' }],
+})).json()
+check('a client system message reaches the model', forced.choices?.[0]?.message?.content === '你好，我是桌宠')
+check('the client system message is forwarded verbatim', systemSeen.at(-1) === '你是猫娘', JSON.stringify(systemSeen.at(-1)))
+
+const voice = await (await post('/voice', { text: '你好' })).json()
+check('voice bridge answers text', voice.reply === '你好，我是桌宠', JSON.stringify(voice))
+
+const empty = await post('/chat', { history: [] })
+check('chat rejects an empty history', empty.status === 400, String(empty.status))
+
+const preflight = await fetch(`${base}/v1/chat/completions`, {
+  method: 'OPTIONS',
+  headers: { origin: 'http://localhost:5173' },
+})
+check('cross-origin preflight succeeds', preflight.status < 300, String(preflight.status))
+check(
+  'preflight allows the stage app origin',
+  preflight.headers.get('access-control-allow-origin') === 'http://localhost:5173',
+  String(preflight.headers.get('access-control-allow-origin')),
+)
+
+const stranger = await (await fetch(`${base}/v1/models`, {
+  headers: { origin: 'http://evil.example' },
+})).json()
+check('models endpoint still answers', Array.isArray(stranger.data), JSON.stringify(stranger).slice(0, 120))
+const strangerPreflight = await fetch(`${base}/v1/chat/completions`, {
+  method: 'OPTIONS',
+  headers: { origin: 'http://evil.example' },
+})
+check(
+  'an unknown origin gets no allow header',
+  strangerPreflight.headers.get('access-control-allow-origin') === null,
+  String(strangerPreflight.headers.get('access-control-allow-origin')),
+)
+
+const missing = await fetch(`${base}/nope`)
+check('unknown path is a 404', missing.status === 404, String(missing.status))
+
+for (const dispose of disposers)
+  dispose()
+
+let failed = 0
+for (const item of checks) {
+  if (!item.ok)
+    failed += 1
+  console.log(`${item.ok ? 'PASS' : 'FAIL'}  ${item.name}${item.ok ? '' : `  -> ${item.detail}`}`)
+}
+console.log(`\n${checks.length - failed}/${checks.length} checks passed`)
+process.exit(failed === 0 ? 0 : 1)

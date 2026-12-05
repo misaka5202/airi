@@ -1,0 +1,41 @@
+{
+  "name": "@airi-dsh/bridge",
+  "version": "0.2.2",
+  "description": "OpenAI-compatible bridge that serves the DeepSeek Harness model to an AIRI stage app, with no client-side model configuration.",
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "openai.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check openai.js",
+    "test": "node scripts/selftest.mjs",
+    "prepack": "npm run check && npm test"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "airi",
+    "openai-compatible",
+    "voice"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "icon": "icon.svg"
+}

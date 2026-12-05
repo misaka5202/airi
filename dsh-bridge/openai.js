@@ -156,7 +156,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     if (route.error)
       return sendJson(res, 503, { error: { message: route.error, type: 'server_error' } }, cors)
 
-    const system = toSystem(body.messages) ?? persona
+    // An empty persona means the client owns the prompt entirely.
+    const system = toSystem(body.messages) || persona || undefined
     const stream = body.stream === true
     const id = completionId()
     const created = Math.floor(Date.now() / 1000)
