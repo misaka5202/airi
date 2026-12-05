@@ -377,7 +377,8 @@ export default defineConfig({
       // The voiceprint model adds about 28 MB, but users then enroll without a download that can fail.
       Sherpaw({
         models: [...sherpawModels, kwsModel, speakerModel],
-        developmentModels: [kwsModel, speakerModel],
+        // A pre-filled `.cache/sherpaw` serves the models without a network, which the first run needs.
+        developmentModels: [paraformerBilingualZhEn, kwsModel, speakerModel],
         bundledModels: env.SHERPAW_BUNDLE_MODELS === 'true' ? [xAsrBilingualZhEnInt8, kwsModel, speakerModel] : [kwsModel, speakerModel],
         cacheDir: sharedCacheDir,
         endpoint: sherpawModelEndpoint,

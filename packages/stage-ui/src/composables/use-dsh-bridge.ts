@@ -10,7 +10,6 @@ import { probeDshBridge, wireDshProvider } from '../libs/dsh-bridge'
 import { kwsVocabularyModel } from '../libs/voice/kws-model'
 import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
-import { useHearingStore } from '../stores/modules/hearing'
 import { sharedOnboardingSteps, useOnboardingStore } from '../stores/onboarding'
 import { useProviderConfigStore } from '../stores/providers/config'
 import { useWakeWordsStore } from '../stores/wake-words'
@@ -62,18 +61,32 @@ async function ensureDefaultWakeWord() {
 }
 
 /**
+ * Settings that let the pet hear on a fresh install.
+ *
+ * The hearing store builds the provider store, which calls `useI18n` and therefore only runs inside a
+ * component setup. This startup path runs after an `await`, so it writes the persisted keys instead.
+ * A key that a user already set stays untouched.
+ */
+const HEARING_DEFAULTS: Record<string, string> = {
+  'settings/hearing/enabled': 'true',
+  'settings/hearing/active-provider': 'sherpaw-transcription',
+  'settings/hearing/active-model': 'sherpaw',
+}
+
+/**
  * Speak to the pet without a speech provider account.
  *
- * Sherpaw runs the recognition locally, so hearing works on a fresh install. A user selection stays.
+ * Sherpaw runs the recognition locally, so hearing works on a fresh install.
  */
 function useDefaultTranscriber() {
   try {
-    const hearing = useHearingStore()
-    if (hearing.activeTranscriptionProvider)
+    const storage = globalThis.localStorage
+    if (!storage)
       return
-    hearing.enabled = true
-    hearing.activeTranscriptionProvider = 'sherpaw-transcription'
-    hearing.activeTranscriptionModel = 'sherpaw'
+    for (const [key, value] of Object.entries(HEARING_DEFAULTS)) {
+      if (!storage.getItem(key))
+        storage.setItem(key, value)
+    }
   }
   catch (error) {
     console.warn('[dsh-bridge] transcription setup skipped:', error)
