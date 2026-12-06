@@ -227,7 +227,7 @@ export async function connectDshBridge(): Promise<DshBridgeStatus> {
 
     // A stale chat model survives the switch to this provider and the bridge
     // answers it with an empty reply, so the served model wins here.
-    alignDshModel(bridge.model, consciousness.activeModel, (model) => {
+    alignDshModel(bridge, consciousness.activeModel, (model) => {
       consciousness.activeModel = model
     })
 

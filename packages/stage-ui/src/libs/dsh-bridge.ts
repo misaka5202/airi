@@ -31,6 +31,8 @@ export interface DshBridgeInfo {
   model?: string
   /** Human-readable model label, when the bridge reports one. */
   label?: string
+  /** Model ids the bridge serves, used to reject a stale chat selection. */
+  models?: string[]
 }
 
 interface BridgeHealth {
@@ -39,6 +41,20 @@ interface BridgeHealth {
   model?: string
   label?: string
   bridge?: string
+}
+
+async function probeModels(baseUrl: string, signal: AbortSignal): Promise<string[] | undefined> {
+  try {
+    const response = await fetch(`${baseUrl}models`, { signal })
+    if (!response.ok)
+      return undefined
+    const body = await response.json() as { data?: Array<{ id?: string }> }
+    const ids = (body?.data ?? []).map(entry => entry?.id).filter((id): id is string => typeof id === 'string' && id !== '')
+    return ids.length > 0 ? ids : undefined
+  }
+  catch {
+    return undefined
+  }
 }
 
 async function probePort(port: number, signal: AbortSignal): Promise<DshBridgeInfo | undefined> {
@@ -58,10 +74,13 @@ async function probePort(port: number, signal: AbortSignal): Promise<DshBridgeIn
     const reported = typeof health.bridge === 'string' ? health.bridge : ''
     const baseUrl = reported.startsWith('http') ? reported : `${origin}/v1/`
 
+    const resolved = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+
     return {
-      baseUrl: baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`,
+      baseUrl: resolved,
       model: typeof health.model === 'string' && health.model !== '' ? health.model : undefined,
       label: typeof health.label === 'string' && health.label !== '' ? health.label : undefined,
+      models: await probeModels(resolved, signal),
     }
   }
   catch {
@@ -141,8 +160,13 @@ export async function wireDshProvider(bridge: DshBridgeInfo, options: WireOption
  *
  * @returns true when the selection changed
  */
-export function alignDshModel(model: string | undefined, activeModel: string | undefined, selectModel: (model: string) => void): boolean {
+export function alignDshModel(bridge: DshBridgeInfo, activeModel: string | undefined, selectModel: (model: string) => void): boolean {
+  const model = bridge.model
   if (!model || model === activeModel)
+    return false
+  // Only a name the bridge does not serve is replaced; a working choice stays.
+  const served = bridge.models ?? []
+  if (activeModel && served.includes(activeModel))
     return false
   selectModel(model)
   return true
