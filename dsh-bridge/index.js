@@ -538,6 +538,29 @@ export function apply(ctx, rawConfig) {
     webServer = undefined
   }
 
+  /**
+   * A profile can load this bundle before its web server exists. Cordis then
+   * rejects the later property read, so the routes are attached through
+   * `ctx.inject(['webServer'], ...)` as well, and any route mounted earlier is
+   * replayed once the service appears.
+   */
+  let routesComplete
+  const attach = (server) => {
+    if (!server?.register || attached)
+      return
+    attached = true
+    webServer = server
+    for (const entry of routes) {
+      try {
+        ctx.effect(() => server.register({ kind: 'exact', path: entry.path, handler: entry.handler }), `airi-bridge: ${entry.path}`)
+      }
+      catch (error) {
+        console.warn(`[airi-bridge] cannot mount ${entry.path} on the Harness web server: ${error?.message ?? error}`)
+      }
+    }
+  }
+  let attached = false
+
   /** Runtime overrides: the control panel owns these, the config seeds them. */
   let saved = loadState(config)
   const setModel = (model) => {
@@ -557,6 +580,19 @@ export function apply(ctx, rawConfig) {
     catch (error) {
       console.warn(`[airi-bridge] cannot mount ${path} on the Harness web server: ${error?.message ?? error}`)
     }
+  }
+
+  if (webServer?.register) {
+    // Deferred: every route is replayed once the table is complete.
+    routesComplete = () => attach(webServer)
+  }
+  try {
+    ctx.inject?.(['webServer'], (webCtx) => {
+      attach(webCtx.webServer ?? webCtx.get?.('webServer'))
+    })
+  }
+  catch {
+    // A profile without a web server simply keeps the standalone listener.
   }
 
   mount(`${ROUTE_BASE}/state`, (req, res) => {
@@ -995,6 +1031,10 @@ export function apply(ctx, rawConfig) {
   ])
 
   const recentRequests = []
+  // The route table is complete here, so a server seen at apply time can take
+  // every route now, and a later arrival replays them through `attach`.
+  routesComplete?.()
+
   const server = createServer((req, res) => {
     let path
     try {
