@@ -87,6 +87,10 @@ const DEFAULT_CONFIG = {
     startCommand: '',
     /** Wait this long for a freshly started backend to answer. */
     startTimeoutMs: 180000,
+    /** Where imported voices land. Empty means next to the state file. */
+    voicesDir: '',
+    /** Proxy used for weight downloads. Empty means a direct connection. */
+    proxy: '',
   },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
@@ -156,6 +160,10 @@ function readConfig(raw) {
       config.tts.startCommand = tts.startCommand.trim()
     if (Number.isFinite(tts.startTimeoutMs))
       config.tts.startTimeoutMs = Math.min(600000, Math.max(10000, Math.trunc(tts.startTimeoutMs)))
+    if (typeof tts.voicesDir === 'string')
+      config.tts.voicesDir = tts.voicesDir.trim()
+    if (typeof tts.proxy === 'string')
+      config.tts.proxy = tts.proxy.trim()
   }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
@@ -1003,6 +1011,36 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, source, items })
   })
 
+  /** Imported weights are large, so one job at a time and a polled report. */
+  let importJob = null
+  const voicesDir = () => config.tts.voicesDir !== '' ? config.tts.voicesDir : join(dirname(stateFileOf(config)), 'voices')
+
+  mount(`${ROUTE_BASE}/panel/voice/import`, async (req, res) => {
+    if (req.method === 'GET')
+      return sendJson(res, 200, { ok: true, job: importJob, dir: voicesDir() })
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    const repo = typeof body?.repo === 'string' ? body.repo.trim() : ''
+    if (repo === '')
+      return sendJson(res, 400, { ok: false, error: 'repo-required' })
+    if (importJob && importJob.phase !== 'done' && importJob.phase !== 'failed')
+      return sendJson(res, 409, { ok: false, error: 'an import is already running', job: importJob })
+    const job = { repo, phase: 'listing', startedAt: Date.now() }
+    importJob = job
+    const dir = voicesDir()
+    void catalog.import(repo, dir, report => Object.assign(job, report), { proxy: config.tts.proxy })
+      .then(entry => Object.assign(job, { phase: 'done', voice: entry, dir }))
+      .catch(error => Object.assign(job, { phase: 'failed', error: error?.message ?? String(error) }))
+    sendJson(res, 202, { ok: true, job })
+  })
+
   mount(`${ROUTE_BASE}/panel/voice`, async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1105,6 +1143,7 @@ export function apply(ctx, rawConfig) {
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
     ['/panel/tts/start', `${ROUTE_BASE}/panel/tts/start`],
+    ['/panel/voice/import', `${ROUTE_BASE}/panel/voice/import`],
   ])
 
   const recentRequests = []

@@ -9,8 +9,15 @@
  * environment but its API is unreachable, so listing it produced empty rows.
  */
 
+import { execFile } from 'node:child_process'
+import { closeSync, mkdirSync, openSync, statSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+
 /** Search the public Hugging Face API, not a browser page. */
 const HF_SEARCH = 'https://huggingface.co/api/models'
+/** File downloads resolve through the same host as the metadata. */
+const HF_RESOLVE = 'https://huggingface.co'
 /** Catalogues move slowly, so a search result stays warm for ten minutes. */
 const HF_TTL_MS = 10 * 60 * 1000
 /** A search must not hold the panel open for long. */
@@ -137,6 +144,61 @@ export function createCatalog({ readState, writeState }) {
       writeState({ voices, currentVoice: entry.id })
       return entry
     },
+    /**
+     * Download one published repository into `dir` and register it.
+     *
+     * A repository ships several variants of each network, so the first of each
+     * is taken and the rest stay one re-import away. The report callback keeps
+     * the panel informed, because the weights are a few hundred megabytes.
+     */
+    async import(repo, dir, report = () => {}, options = {}) {
+      if (typeof repo !== 'string' || repo.trim() === '')
+        throw new Error('a repository name is required')
+      const id = repo.trim()
+      report({ phase: 'listing' })
+      const response = await fetch(`${HF_SEARCH}/${id}?blobs=true`, { signal: AbortSignal.timeout(20000) })
+      if (!response.ok)
+        throw new Error(`HTTP ${response.status} for ${id}`)
+      const info = await response.json()
+      const files = (Array.isArray(info?.siblings) ? info.siblings : []).map(file => ({
+        path: String(file.rfilename ?? ''),
+        size: Number(file.size ?? 0),
+      })).filter(file => file.path !== '')
+      const sovits = files.filter(file => /\.pth$/i.test(file.path))
+      const gpt = files.filter(file => /\.ckpt$/i.test(file.path))
+      if (sovits.length === 0 || gpt.length === 0)
+        throw new Error(`${id} publishes no .pth and .ckpt pair`)
+      const audio = files.filter(file => /\.(wav|mp3|flac|ogg)$/i.test(file.path))
+      const wanted = [gpt[0], sovits[0], audio[0]].filter(Boolean)
+      mkdirSync(dir, { recursive: true })
+      const saved = {}
+      for (const [index, file] of wanted.entries()) {
+        const target = join(dir, file.path.replace(/[\/]+/g, '_'))
+        report({ phase: 'downloading', index, count: wanted.length, file: file.path, done: 0, total: file.size })
+        await downloadInto(`${HF_RESOLVE}/${id}/resolve/main/${file.path}`, target, (done, total) => {
+          report({ phase: 'downloading', index, count: wanted.length, file: file.path, done, total })
+        }, { ...options, size: file.size })
+        saved[file.path] = target
+      }
+      report({ phase: 'saving' })
+      const entry = normalizeEntry({
+        id: idFromRepo(id),
+        name: id,
+        source: 'huggingface',
+        repo: id,
+        gptWeightsPath: saved[gpt[0].path] ?? '',
+        sovitsWeightsPath: saved[sovits[0].path] ?? '',
+        refAudioPath: audio[0] ? (saved[audio[0].path] ?? '') : '',
+        promptText: '',
+        promptLang: 'auto',
+      })
+      const state = readState()
+      const voices = localEntries().filter(item => item.id !== entry.id)
+      voices.push(entry)
+      writeState({ voices, currentVoice: entry.id })
+      report({ phase: 'done', voice: entry })
+      return entry
+    },
     /** Make an already saved entry current. */
     select(id) {
       const entry = localEntries().find(item => item.id === id)
@@ -165,6 +227,66 @@ export function createCatalog({ readState, writeState }) {
       return remote ?? null
     },
   }
+}
+
+/**
+ * Streams a file to disk and reports the bytes it has written so far.
+ *
+ * A proxy is used when one is configured, because the weight CDN is reachable
+ * through the local proxy on this machine and not always without it.
+ */
+async function downloadInto(url, target, progress, options = {}) {
+  const proxy = typeof options.proxy === 'string' ? options.proxy.trim() : ''
+  if (proxy !== '') {
+    // The proxy drops long transfers with `schannel: server closed abruptly`,
+    // so each attempt resumes from the bytes already on disk.
+    const expected = Number(options.size ?? 0)
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const have = () => {
+        try {
+          return statSync(target).size
+        }
+        catch {
+          return 0
+        }
+      }
+      const before = have()
+      try {
+        await promisify(execFile)('curl', ['-sSL', '-x', proxy, '-C', '-', '--retry', '5', '--retry-all-errors', '--retry-delay', '2', '-o', target, url], { timeout: 60 * 60 * 1000, maxBuffer: 1 << 22 })
+      }
+      catch (error) {
+        if (expected === 0 || have() >= expected)
+          break
+        if (have() <= before && attempt > 2)
+          throw error
+      }
+      progress(have(), expected || have())
+      if (expected === 0 || have() >= expected)
+        break
+    }
+    const size = statSync(target).size
+    if (expected !== 0 && size < expected)
+      throw new Error(`incomplete download: ${size}/${expected} bytes for ${url}`)
+    progress(size, expected || size)
+    return size
+  }
+  const response = await fetch(url, { redirect: 'follow' })
+  if (!response.ok || !response.body)
+    throw new Error(`HTTP ${response.status} for ${url}`)
+  const total = Number(response.headers.get('content-length') ?? 0)
+  const handle = openSync(target, 'w')
+  let done = 0
+  try {
+    for await (const chunk of response.body) {
+      writeSync(handle, chunk)
+      done += chunk.length
+      progress(done, total)
+    }
+  }
+  finally {
+    closeSync(handle)
+  }
+  return done
 }
 
 /** Only a real search term reaches the API, so the cache stays effective. */

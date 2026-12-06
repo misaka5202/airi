@@ -249,6 +249,37 @@ function VoiceTab({ state, note, error, busy, run }) {
   const [command, setCommand] = React.useState(state.tts?.startCommand ?? '')
   const [starting, setStarting] = React.useState(false)
   const [startMsg, setStartMsg] = React.useState(null)
+  const [job, setJob] = React.useState(null)
+
+  // The weights of one repository are a few hundred megabytes, so the panel
+  // polls the report instead of holding a request open.
+  React.useEffect(() => {
+    if (!job || job.phase === 'done' || job.phase === 'failed')
+      return undefined
+    const timer = setInterval(async () => {
+      try {
+        const body = await request('/voice/import')
+        setJob(body.job)
+        if (body.job?.phase === 'done') {
+          setStartMsg(null)
+          await load()
+        }
+      }
+      catch {}
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [job, load])
+
+  const importRepo = React.useCallback(async (repo) => {
+    setStartMsg(`${t('voiceImporting')} ${repo}`)
+    try {
+      const body = await request('/voice/import', { method: 'POST', body: JSON.stringify({ repo }) })
+      setJob(body.job)
+    }
+    catch (failure) {
+      setStartMsg(failure.message)
+    }
+  }, [])
 
   const loadTts = React.useCallback(() => {
     request('/tts').then(body => setTts(body.tts)).catch(() => {})
@@ -329,6 +360,14 @@ function VoiceTab({ state, note, error, busy, run }) {
           <option value="huggingface">{t('voiceSourceHuggingFace')}</option>
         </select>
       </Row>
+      {job && (job.phase === 'listing' || job.phase === 'downloading' || job.phase === 'saving') && (
+        <p className="airi-hint">
+          {job.repo}
+          {job.file ? ` · ${job.file} ${Math.round((job.done / (job.total || 1)) * 100)}%` : ''}
+          {job.phase === 'saving' ? ` · ${t('voiceSaving')}` : ''}
+        </p>
+      )}
+      {job?.phase === 'failed' && <p className="airi-error">{job.repo}: {job.error}</p>}
       {loading && <p className="airi-hint">{t('voiceLoading')}</p>}
       {!loading && voices.length === 0 && <p className="airi-hint">{t('voiceEmpty')}</p>}
       {!loading && voices.length > 0 && (
@@ -344,9 +383,11 @@ function VoiceTab({ state, note, error, busy, run }) {
                 type="button"
                 className="airi-button"
                 disabled={busy || item.id === current}
-                onClick={() => run('/voice', { id: item.id }, t('saved')).then(load)}
+                onClick={() => item.source === 'huggingface'
+                  ? importRepo(item.repo ?? item.name)
+                  : run('/voice', { id: item.id }, t('saved')).then(load)}
               >
-                {t('voiceUse')}
+                {item.source === 'huggingface' ? t('voiceImport') : t('voiceUse')}
               </button>
               <button
                 type="button"

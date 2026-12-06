@@ -79,6 +79,9 @@ var messages = {
     ttsStartHint: "shell command that starts the backend",
     ttsStart: "start backend",
     ttsStarting: "starting\u2026",
+    voiceImport: "download",
+    voiceImporting: "downloading voice",
+    voiceSaving: "registering",
     ttsDisabled: "disabled",
     voiceLoading: "Reading the voice catalogue\u2026",
     tabApp: "AIRI window",
@@ -155,6 +158,9 @@ var messages = {
     ttsStartHint: "\u542F\u52A8\u540E\u7AEF\u7684 shell \u547D\u4EE4",
     ttsStart: "\u542F\u52A8\u540E\u7AEF",
     ttsStarting: "\u6B63\u5728\u542F\u52A8\u2026",
+    voiceImport: "\u4E0B\u8F7D",
+    voiceImporting: "\u6B63\u5728\u4E0B\u8F7D\u97F3\u8272",
+    voiceSaving: "\u767B\u8BB0\u4E2D",
     ttsDisabled: "\u5DF2\u5173\u95ED",
     voiceLoading: "\u6B63\u5728\u8BFB\u53D6\u97F3\u8272\u76EE\u5F55\u2026",
     tabApp: "AIRI \u7A97\u53E3",
@@ -507,6 +513,32 @@ function VoiceTab({ state, note, error, busy, run }) {
   const [command, setCommand] = import_react.default.useState(state.tts?.startCommand ?? "");
   const [starting, setStarting] = import_react.default.useState(false);
   const [startMsg, setStartMsg] = import_react.default.useState(null);
+  const [job, setJob] = import_react.default.useState(null);
+  import_react.default.useEffect(() => {
+    if (!job || job.phase === "done" || job.phase === "failed")
+      return void 0;
+    const timer = setInterval(async () => {
+      try {
+        const body = await request("/voice/import");
+        setJob(body.job);
+        if (body.job?.phase === "done") {
+          setStartMsg(null);
+          await load();
+        }
+      } catch {
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [job, load]);
+  const importRepo = import_react.default.useCallback(async (repo) => {
+    setStartMsg(`${t("voiceImporting")} ${repo}`);
+    try {
+      const body = await request("/voice/import", { method: "POST", body: JSON.stringify({ repo }) });
+      setJob(body.job);
+    } catch (failure) {
+      setStartMsg(failure.message);
+    }
+  }, []);
   const loadTts = import_react.default.useCallback(() => {
     request("/tts").then((body) => setTts(body.tts)).catch(() => {
     });
@@ -554,15 +586,15 @@ function VoiceTab({ state, note, error, busy, run }) {
     });
   };
   const backend = tts?.enabled ? `${tts.baseUrl ?? ""} \xB7 ${tts.reachable ? t("ttsReachable") : t("ttsUnreachable")}` : t("ttsDisabled");
-  return /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabpanel" }, /* @__PURE__ */ import_react.default.createElement(Row, { label: t("ttsHeading") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, backend)), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("ttsStartCommand") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: command, placeholder: t("ttsStartHint"), onChange: (event) => setCommand(event.target.value) }), /* @__PURE__ */ import_react.default.createElement("button", { className: "airi-btn", type: "button", disabled: starting, onClick: startBackend }, t("ttsStart"))), startMsg && /* @__PURE__ */ import_react.default.createElement(Row, { label: "" }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-note" }, startMsg)), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceCurrent") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, current ?? t("voiceNone"))), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-sep" }), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceHeading") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: query, placeholder: t("voiceSearch"), onChange: (event) => setQuery(event.target.value) }), /* @__PURE__ */ import_react.default.createElement("select", { className: "airi-input", value: source, onChange: (event) => setSource(event.target.value) }, /* @__PURE__ */ import_react.default.createElement("option", { value: "all" }, t("voiceSourceAll")), /* @__PURE__ */ import_react.default.createElement("option", { value: "local" }, t("voiceSourceLocal")), /* @__PURE__ */ import_react.default.createElement("option", { value: "huggingface" }, t("voiceSourceHuggingFace")))), loading && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceLoading")), !loading && voices.length === 0 && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceEmpty")), !loading && voices.length > 0 && /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-voices" }, voices.map((item) => /* @__PURE__ */ import_react.default.createElement("div", { key: item.id, className: `airi-voice${item.id === current ? " is-active" : ""}` }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-name", title: item.name }, item.name), /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-meta" }, item.source === "huggingface" ? t("voiceRepo") : t("voiceSourceLocal"), item.source === "huggingface" && item.downloads ? ` \xB7 ${item.downloads}` : ""), /* @__PURE__ */ import_react.default.createElement(
+  return /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-tabpanel" }, /* @__PURE__ */ import_react.default.createElement(Row, { label: t("ttsHeading") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, backend)), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("ttsStartCommand") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: command, placeholder: t("ttsStartHint"), onChange: (event) => setCommand(event.target.value) }), /* @__PURE__ */ import_react.default.createElement("button", { className: "airi-btn", type: "button", disabled: starting, onClick: startBackend }, t("ttsStart"))), startMsg && /* @__PURE__ */ import_react.default.createElement(Row, { label: "" }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-note" }, startMsg)), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceCurrent") }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-value" }, current ?? t("voiceNone"))), /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-sep" }), /* @__PURE__ */ import_react.default.createElement(Row, { label: t("voiceHeading") }, /* @__PURE__ */ import_react.default.createElement("input", { className: "airi-input", value: query, placeholder: t("voiceSearch"), onChange: (event) => setQuery(event.target.value) }), /* @__PURE__ */ import_react.default.createElement("select", { className: "airi-input", value: source, onChange: (event) => setSource(event.target.value) }, /* @__PURE__ */ import_react.default.createElement("option", { value: "all" }, t("voiceSourceAll")), /* @__PURE__ */ import_react.default.createElement("option", { value: "local" }, t("voiceSourceLocal")), /* @__PURE__ */ import_react.default.createElement("option", { value: "huggingface" }, t("voiceSourceHuggingFace")))), job && (job.phase === "listing" || job.phase === "downloading" || job.phase === "saving") && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, job.repo, job.file ? ` \xB7 ${job.file} ${Math.round(job.done / (job.total || 1) * 100)}%` : "", job.phase === "saving" ? ` \xB7 ${t("voiceSaving")}` : ""), job?.phase === "failed" && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-error" }, job.repo, ": ", job.error), loading && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceLoading")), !loading && voices.length === 0 && /* @__PURE__ */ import_react.default.createElement("p", { className: "airi-hint" }, t("voiceEmpty")), !loading && voices.length > 0 && /* @__PURE__ */ import_react.default.createElement("div", { className: "airi-voices" }, voices.map((item) => /* @__PURE__ */ import_react.default.createElement("div", { key: item.id, className: `airi-voice${item.id === current ? " is-active" : ""}` }, /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-name", title: item.name }, item.name), /* @__PURE__ */ import_react.default.createElement("span", { className: "airi-voice-meta" }, item.source === "huggingface" ? t("voiceRepo") : t("voiceSourceLocal"), item.source === "huggingface" && item.downloads ? ` \xB7 ${item.downloads}` : ""), /* @__PURE__ */ import_react.default.createElement(
     "button",
     {
       type: "button",
       className: "airi-button",
       disabled: busy || item.id === current,
-      onClick: () => run("/voice", { id: item.id }, t("saved")).then(load)
+      onClick: () => item.source === "huggingface" ? importRepo(item.repo ?? item.name) : run("/voice", { id: item.id }, t("saved")).then(load)
     },
-    t("voiceUse")
+    item.source === "huggingface" ? t("voiceImport") : t("voiceUse")
   ), /* @__PURE__ */ import_react.default.createElement(
     "button",
     {
