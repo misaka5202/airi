@@ -91,6 +91,8 @@ const DEFAULT_CONFIG = {
     voicesDir: '',
     /** Proxy used for weight downloads. Empty means a direct connection. */
     proxy: '',
+    /** ffmpeg used to cut the reference audio. Empty searches PATH. */
+    ffmpeg: '',
   },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
@@ -164,6 +166,8 @@ function readConfig(raw) {
       config.tts.voicesDir = tts.voicesDir.trim()
     if (typeof tts.proxy === 'string')
       config.tts.proxy = tts.proxy.trim()
+    if (typeof tts.ffmpeg === 'string')
+      config.tts.ffmpeg = tts.ffmpeg.trim()
   }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
@@ -1013,11 +1017,45 @@ export function apply(ctx, rawConfig) {
 
   /** Imported weights are large, so one job at a time and a polled report. */
   let importJob = null
-  const voicesDir = () => config.tts.voicesDir !== '' ? config.tts.voicesDir : join(dirname(stateFileOf(config)), 'voices')
+  const voicesDir = () => {
+    const savedDir = typeof saved.voicesDir === 'string' ? saved.voicesDir.trim() : ''
+    if (savedDir !== '')
+      return savedDir
+    return config.tts.voicesDir !== '' ? config.tts.voicesDir : join(dirname(stateFileOf(config)), 'voices')
+  }
+  const downloadProxy = () => {
+    const savedProxy = typeof saved.proxy === 'string' ? saved.proxy.trim() : ''
+    return savedProxy !== '' ? savedProxy : config.tts.proxy
+  }
+  const ffmpegBin = () => {
+    const savedFfmpeg = typeof saved.ffmpeg === 'string' ? saved.ffmpeg.trim() : ''
+    return savedFfmpeg !== '' ? savedFfmpeg : config.tts.ffmpeg
+  }
+
+  mount(`${ROUTE_BASE}/panel/voice/config`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    const patch = {}
+    if (typeof body?.voicesDir === 'string')
+      patch.voicesDir = body.voicesDir.trim()
+    if (typeof body?.proxy === 'string')
+      patch.proxy = body.proxy.trim()
+    if (typeof body?.ffmpeg === 'string')
+      patch.ffmpeg = body.ffmpeg.trim()
+    saved = saveState(config, { ...saved, ...patch })
+    sendJson(res, 200, { ok: true, dir: voicesDir(), proxy: downloadProxy(), ffmpeg: ffmpegBin() })
+  })
 
   mount(`${ROUTE_BASE}/panel/voice/import`, async (req, res) => {
     if (req.method === 'GET')
-      return sendJson(res, 200, { ok: true, job: importJob, dir: voicesDir() })
+      return sendJson(res, 200, { ok: true, job: importJob, dir: voicesDir(), proxy: downloadProxy(), ffmpeg: ffmpegBin() })
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     let body
@@ -1035,7 +1073,7 @@ export function apply(ctx, rawConfig) {
     const job = { repo, phase: 'listing', startedAt: Date.now() }
     importJob = job
     const dir = voicesDir()
-    void catalog.import(repo, dir, report => Object.assign(job, report), { proxy: config.tts.proxy })
+    void catalog.import(repo, dir, report => Object.assign(job, report), { proxy: downloadProxy(), ffmpeg: ffmpegBin() })
       .then(entry => Object.assign(job, { phase: 'done', voice: entry, dir }))
       .catch(error => Object.assign(job, { phase: 'failed', error: error?.message ?? String(error) }))
     sendJson(res, 202, { ok: true, job })
@@ -1144,6 +1182,7 @@ export function apply(ctx, rawConfig) {
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
     ['/panel/tts/start', `${ROUTE_BASE}/panel/tts/start`],
     ['/panel/voice/import', `${ROUTE_BASE}/panel/voice/import`],
+    ['/panel/voice/config', `${ROUTE_BASE}/panel/voice/config`],
   ])
 
   const recentRequests = []

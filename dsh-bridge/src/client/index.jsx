@@ -250,6 +250,30 @@ function VoiceTab({ state, note, error, busy, run }) {
   const [starting, setStarting] = React.useState(false)
   const [startMsg, setStartMsg] = React.useState(null)
   const [job, setJob] = React.useState(null)
+  const [voiceDir, setVoiceDir] = React.useState('')
+  const [proxy, setProxy] = React.useState('')
+  const [ffmpeg, setFfmpeg] = React.useState('')
+
+  React.useEffect(() => {
+    request('/voice/import').then((body) => {
+      setVoiceDir(body.dir ?? '')
+      setProxy(body.proxy ?? '')
+      setFfmpeg(body.ffmpeg ?? '')
+    }).catch(() => {})
+  }, [state.version])
+
+  const saveVoiceDir = React.useCallback(async () => {
+    try {
+      const body = await request('/voice/config', { method: 'POST', body: JSON.stringify({ voicesDir: voiceDir, proxy, ffmpeg }) })
+      setVoiceDir(body.dir ?? '')
+      setProxy(body.proxy ?? '')
+      setFfmpeg(body.ffmpeg ?? '')
+      setStartMsg(t('saved'))
+    }
+    catch (failure) {
+      setStartMsg(failure.message)
+    }
+  }, [voiceDir, proxy])
 
   // The weights of one repository are a few hundred megabytes, so the panel
   // polls the report instead of holding a request open.
@@ -343,6 +367,16 @@ function VoiceTab({ state, note, error, busy, run }) {
   return (
     <div className="airi-tabpanel">
       <Row label={t('ttsHeading')}><span className="airi-value">{backend}</span></Row>
+      <Row label={t('voiceDir')}>
+        <input className="airi-input" value={voiceDir} placeholder={t('voiceDirHint')} onChange={event => setVoiceDir(event.target.value)} />
+      </Row>
+      <Row label={t('voiceProxy')}>
+        <input className="airi-input" value={proxy} placeholder="http://127.0.0.1:7890" onChange={event => setProxy(event.target.value)} />
+        <button className="airi-btn" type="button" onClick={saveVoiceDir}>{t('save')}</button>
+      </Row>
+      <Row label={t('voiceFfmpeg')}>
+        <input className="airi-input" value={ffmpeg} placeholder="ffmpeg" onChange={event => setFfmpeg(event.target.value)} />
+      </Row>
       <Row label={t('ttsStartCommand')}>
         <input className="airi-input" value={command} placeholder={t('ttsStartHint')} onChange={event => setCommand(event.target.value)} />
         <button className="airi-btn" type="button" disabled={starting} onClick={startBackend}>{t('ttsStart')}</button>

@@ -180,6 +180,16 @@ export function createCatalog({ readState, writeState }) {
         }, { ...options, size: file.size })
         saved[file.path] = target
       }
+      report({ phase: 'normalizing' })
+      // The backend accepts only three to ten seconds of reference audio, and a
+      // repository sample is often shorter, so it is padded or trimmed here.
+      let refPath = audio[0] ? (saved[audio[0].path] ?? '') : ''
+      if (refPath !== '') {
+        const normalized = refPath.replace(/\.[^.]+$/u, '') + '.ref.wav'
+        const ok = await normalizeReference(refPath, normalized, options.ffmpeg)
+        if (ok)
+          refPath = normalized
+      }
       report({ phase: 'saving' })
       const entry = normalizeEntry({
         id: idFromRepo(id),
@@ -188,7 +198,7 @@ export function createCatalog({ readState, writeState }) {
         repo: id,
         gptWeightsPath: saved[gpt[0].path] ?? '',
         sovitsWeightsPath: saved[sovits[0].path] ?? '',
-        refAudioPath: audio[0] ? (saved[audio[0].path] ?? '') : '',
+        refAudioPath: refPath,
         promptText: '',
         promptLang: 'auto',
       })
@@ -251,6 +261,7 @@ async function downloadInto(url, target, progress, options = {}) {
         }
       }
       const before = have()
+      const ticker = expected !== 0 ? setInterval(() => progress(have(), expected), 1500) : null
       try {
         await promisify(execFile)('curl', ['-sSL', '-x', proxy, '-C', '-', '--retry', '5', '--retry-all-errors', '--retry-delay', '2', '-o', target, url], { timeout: 60 * 60 * 1000, maxBuffer: 1 << 22 })
       }
@@ -259,6 +270,10 @@ async function downloadInto(url, target, progress, options = {}) {
           break
         if (have() <= before && attempt > 2)
           throw error
+      }
+      finally {
+        if (ticker)
+          clearInterval(ticker)
       }
       progress(have(), expected || have())
       if (expected === 0 || have() >= expected)
@@ -287,6 +302,33 @@ async function downloadInto(url, target, progress, options = {}) {
     closeSync(handle)
   }
   return done
+}
+
+/**
+ * Cut the reference audio to four seconds at the rate the backend expects.
+ *
+ * Longer samples are trimmed and shorter ones are padded with silence, which
+ * keeps every import inside the accepted window. A missing ffmpeg keeps the
+ * original file, because a slow import beats a failed one.
+ */
+async function normalizeReference(input, output, ffmpeg = 'ffmpeg') {
+  const bin = typeof ffmpeg === 'string' && ffmpeg.trim() !== '' ? ffmpeg.trim() : 'ffmpeg'
+  try {
+    await promisify(execFile)(bin, [
+      '-y',
+      '-i', input,
+      '-af', 'apad=pad_dur=4',
+      '-t', '4',
+      '-ar', '32000',
+      '-ac', '1',
+      '-loglevel', 'error',
+      output,
+    ], { timeout: 120000 })
+    return statSync(output).size > 0
+  }
+  catch {
+    return false
+  }
 }
 
 /** Only a real search term reaches the API, so the cache stays effective. */
