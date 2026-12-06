@@ -8,6 +8,10 @@
  *
  * Run with `node scripts/selftest.mjs`.
  */
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { apply } from '../index.js'
 
 // The installed bridge usually holds 5199, so the probe takes a port of its own.
@@ -46,7 +50,10 @@ const ctx = {
   },
 }
 
-apply(ctx, { port: PORT })
+// A profile install points the default state file at the user's real bridge
+// state, so the probe keeps its own directory instead of rewriting it.
+const stateDir = mkdtempSync(join(tmpdir(), 'airi-bridge-selftest-'))
+apply(ctx, { port: PORT, stateDir })
 
 const base = `http://127.0.0.1:${PORT}`
 
