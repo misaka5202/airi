@@ -253,6 +253,7 @@ function VoiceTab({ state, note, error, busy, run }) {
   const [voiceDir, setVoiceDir] = React.useState('')
   const [proxy, setProxy] = React.useState('')
   const [ffmpeg, setFfmpeg] = React.useState('')
+  const [idleMinutes, setIdleMinutes] = React.useState('15')
 
   React.useEffect(() => {
     request('/voice/import').then((body) => {
@@ -287,8 +288,36 @@ function VoiceTab({ state, note, error, busy, run }) {
   }, [])
 
   const loadTts = React.useCallback(() => {
-    request('/tts').then(body => setTts(body.tts)).catch(() => {})
+    request('/tts').then((body) => {
+      setTts(body.tts)
+      if (Number.isFinite(body.tts?.idleStopMinutes))
+        setIdleMinutes(String(body.tts.idleStopMinutes))
+    }).catch(() => {})
   }, [])
+
+  const stopBackend = React.useCallback(async () => {
+    try {
+      await request('/tts/stop', { method: 'POST' })
+      setStartMsg(t('ttsStopped'))
+    }
+    catch (failure) {
+      setStartMsg(failure.message)
+    }
+    finally {
+      loadTts()
+    }
+  }, [loadTts])
+
+  const saveIdle = React.useCallback(async () => {
+    try {
+      const body = await request('/tts/config', { method: 'POST', body: JSON.stringify({ idleStopMinutes: Number(idleMinutes) }) })
+      setIdleMinutes(String(body.idleStopMinutes))
+      setStartMsg(t('saved'))
+    }
+    catch (failure) {
+      setStartMsg(failure.message)
+    }
+  }, [idleMinutes])
 
   const startBackend = React.useCallback(async () => {
     setStarting(true)
@@ -381,6 +410,11 @@ function VoiceTab({ state, note, error, busy, run }) {
       <Row label={t('ttsStartCommand')}>
         <input className="airi-input" value={command} placeholder={t('ttsStartHint')} onChange={event => setCommand(event.target.value)} />
         <button className="airi-btn" type="button" disabled={starting} onClick={startBackend}>{t('ttsStart')}</button>
+        <button className="airi-btn" type="button" onClick={stopBackend}>{t('ttsStop')}</button>
+      </Row>
+      <Row label={t('ttsIdle')}>
+        <input className="airi-input" type="number" min="0" max="1440" value={idleMinutes} onChange={event => setIdleMinutes(event.target.value)} />
+        <button className="airi-btn" type="button" onClick={saveIdle}>{t('save')}</button>
       </Row>
       {startMsg && <Row label=""><span className="airi-note">{startMsg}</span></Row>}
       <Row label={t('voiceCurrent')}>

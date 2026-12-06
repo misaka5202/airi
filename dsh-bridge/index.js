@@ -23,6 +23,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 
 import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
 import { createSpeech } from './speech.js'
@@ -93,6 +94,11 @@ const DEFAULT_CONFIG = {
     proxy: '',
     /** ffmpeg used to cut the reference audio. Empty searches PATH. */
     ffmpeg: '',
+    /**
+     * Stop a backend this bridge started after this many idle minutes. Zero
+     * keeps it resident. A backend the operator started is never touched.
+     */
+    idleStopMinutes: 15,
   },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
@@ -168,6 +174,8 @@ function readConfig(raw) {
       config.tts.proxy = tts.proxy.trim()
     if (typeof tts.ffmpeg === 'string')
       config.tts.ffmpeg = tts.ffmpeg.trim()
+    if (Number.isFinite(tts.idleStopMinutes))
+      config.tts.idleStopMinutes = Math.min(1440, Math.max(0, Math.trunc(tts.idleStopMinutes)))
   }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
@@ -929,7 +937,14 @@ export function apply(ctx, rawConfig) {
    * failing with an empty voice, so a restarted machine recovers by itself.
    */
   const ttsStartCommand = () => String(saved.ttsStart ?? config.tts.startCommand ?? '').trim()
+  const idleStopMs = () => {
+    const minutes = Number.isFinite(saved.idleStopMinutes) ? saved.idleStopMinutes : config.tts.idleStopMinutes
+    return Math.max(0, minutes) * 60000
+  }
   let ttsStarting = null
+  /** Process this bridge started, so an operator's own server is never stopped. */
+  let ttsChild = null
+  let ttsLastUse = Date.now()
   const waitTts = async (deadline) => {
     for (;;) {
       const health = await speech.health()
@@ -938,7 +953,46 @@ export function apply(ctx, rawConfig) {
       await new Promise(resolve => setTimeout(resolve, 2000))
     }
   }
+  const stopTts = async (force = false) => {
+    const child = ttsChild
+    ttsChild = null
+    if (!child?.pid) {
+      if (!force)
+        return false
+      // A backend the operator started is still stoppable from the panel.
+      const port = Number(new URL(config.tts.baseUrl).port || 80)
+      try {
+        const { stdout } = await promisify(execFile)('netstat', ['-ano', '-p', 'TCP'], { timeout: 15000 })
+        const hit = stdout.split(String.fromCharCode(10)).find(line => line.includes(':' + port + ' ') && /LISTENING/i.test(line))
+        const pid = hit?.trim().split(/[ ]+/).pop()
+        if (!pid || pid === '0')
+          return false
+        await promisify(execFile)('taskkill', ['/PID', pid, '/T', '/F'], { timeout: 30000 })
+        console.info(`[airi-bridge] stopped the TTS backend on port ${port} (pid ${pid})`)
+        return true
+      }
+      catch (error) {
+        console.warn(`[airi-bridge] cannot stop the TTS backend: ${error?.message ?? error}`)
+        return false
+      }
+    }
+    try {
+      // The command runs through a shell, so the whole tree goes down.
+      if (process.platform === 'win32')
+        await promisify(execFile)('taskkill', ['/PID', String(child.pid), '/T', '/F'], { timeout: 30000 })
+      else
+        process.kill(child.pid, 'SIGTERM')
+      console.info('[airi-bridge] stopped the idle TTS backend')
+      return true
+    }
+    catch (error) {
+      console.warn(`[airi-bridge] cannot stop the TTS backend: ${error?.message ?? error}`)
+      return false
+    }
+  }
+
   const ensureTts = async () => {
+    ttsLastUse = Date.now()
     const health = await speech.health()
     if (!health?.enabled || health.reachable)
       return health
@@ -951,6 +1005,7 @@ export function apply(ctx, rawConfig) {
       try {
         const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true })
         child.unref()
+        ttsChild = child
         console.info(`[airi-bridge] starting the TTS backend: ${command}`)
       }
       catch (error) {
@@ -1213,6 +1268,24 @@ export function apply(ctx, rawConfig) {
     return speech.handler(req, res)
   }))
 
+  mount(`${ROUTE_BASE}/panel/tts/config`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    const body = await readBody(req).catch(() => ({}))
+    if (Number.isFinite(body?.idleStopMinutes)) {
+      saved = saveState(config, { ...saved, idleStopMinutes: Math.min(1440, Math.max(0, Math.trunc(body.idleStopMinutes))) })
+      console.info(`[airi-bridge] idle stop set to ${saved.idleStopMinutes} minutes`)
+    }
+    sendJson(res, 200, { ok: true, idleStopMinutes: Number.isFinite(saved.idleStopMinutes) ? saved.idleStopMinutes : config.tts.idleStopMinutes })
+  })
+
+  mount(`${ROUTE_BASE}/panel/tts/stop`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    const stopped = await stopTts(true)
+    sendJson(res, 200, { ok: true, stopped, tts: await speech.health() })
+  })
+
   mount(`${ROUTE_BASE}/panel/tts/start`, async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1266,6 +1339,8 @@ export function apply(ctx, rawConfig) {
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
     ['/panel/tts/start', `${ROUTE_BASE}/panel/tts/start`],
+    ['/panel/tts/config', `${ROUTE_BASE}/panel/tts/config`],
+    ['/panel/tts/stop', `${ROUTE_BASE}/panel/tts/stop`],
     ['/panel/voice/import', `${ROUTE_BASE}/panel/voice/import`],
     ['/panel/voice/config', `${ROUTE_BASE}/panel/voice/config`],
   ])
@@ -1274,6 +1349,19 @@ export function apply(ctx, rawConfig) {
   // The route table is complete here, so a server seen at apply time can take
   // every route now, and a later arrival replays them through `attach`.
   routesComplete?.()
+
+  // The backend holds more than a gigabyte while it waits, so an idle stop keeps
+  // the machine usable and the next utterance starts it again.
+  const idleWatchdog = setInterval(() => {
+    const limit = idleStopMs()
+    if (limit === 0 || ttsChild === null || ttsStarting !== null)
+      return
+    if (Date.now() - ttsLastUse < limit)
+      return
+    void stopTts()
+  }, 60000)
+  idleWatchdog.unref?.()
+  ctx.effect(() => () => clearInterval(idleWatchdog))
 
   const server = createServer((req, res) => {
     let path
