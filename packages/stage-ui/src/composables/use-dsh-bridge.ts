@@ -71,6 +71,13 @@ async function ensureDefaultWakeWord() {
 /** A model id that no transcription provider defines, kept only to repair stored records. */
 const INVALID_TRANSCRIBER_MODEL = 'sherpaw'
 
+/** Earlier defaults whose stored value is replaced by a faster one. */
+const SHORTENED_DEFAULTS: Record<string, [string, string]> = {
+  'settings/hearing/auto-send-delay': ['2000', '400'],
+  'settings/hearing/rephrase-enabled': ['true', 'false'],
+  'settings/hearing/end-judge-enabled': ['true', 'false'],
+}
+
 /** Speech provider that forwards to the local GPT-SoVITS server through the bridge. */
 const DSH_SPEECH_PROVIDER_ID = 'dsh-speech'
 const DSH_SPEECH_MODEL_ID = 'gpt-sovits'
@@ -84,6 +91,11 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   // reach the chat on its own.
   'settings/hearing/input-mode': 'always-on',
   'settings/hearing/auto-send-enabled': 'true',
+  // Every extra model round trip adds seconds before AIRI starts talking, so a
+  // transcript goes to the model as it was transcribed.
+  'settings/hearing/rephrase-enabled': 'false',
+  'settings/hearing/end-judge-enabled': 'false',
+  'settings/hearing/auto-send-delay': '400',
   // Speech runs on a local GPT-SoVITS server that the bridge reaches, so the page
   // loads no weights and the browser needs no GPU adapter.
   'settings/speech/enabled': 'true',
@@ -132,6 +144,12 @@ export function useDefaultTranscriber() {
     for (const [key, value] of Object.entries(AUDIO_DEFAULTS)) {
       if (storage.getItem(key) === INVALID_TRANSCRIBER_MODEL)
         storage.setItem(key, value)
+    }
+    // A 2000 ms wait after the last word delays every voice turn, so an earlier
+    // default is shortened in place.
+    for (const [key, value] of Object.entries(SHORTENED_DEFAULTS)) {
+      if (storage.getItem(key) === value[0])
+        storage.setItem(key, value[1])
     }
 
     // The microphone preference stores one device id. A record written as an
