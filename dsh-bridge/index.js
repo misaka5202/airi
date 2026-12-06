@@ -1285,6 +1285,19 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, { ok: true, idleStopMinutes: Number.isFinite(saved.idleStopMinutes) ? saved.idleStopMinutes : config.tts.idleStopMinutes })
   })
 
+  mount(`${ROUTE_BASE}/panel/tts/warm`, async (req, res) => {
+    try {
+      sendJson(res, 200, { ok: await speech.warm() })
+    }
+    catch (error) {
+      sendJson(res, 200, { ok: false, error: String(error?.message ?? error) })
+    }
+  })
+
+  mount(`${ROUTE_BASE}/panel/tts/stats`, async (req, res) => {
+    sendJson(res, 200, { ok: true, stats: speech.stats() })
+  })
+
   mount(`${ROUTE_BASE}/panel/tts/stop`, async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1344,6 +1357,8 @@ export function apply(ctx, rawConfig) {
     ['/panel/voices', `${ROUTE_BASE}/panel/voices`],
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
+    ['/panel/tts/stats', `${ROUTE_BASE}/panel/tts/stats`],
+    ['/panel/tts/warm', `${ROUTE_BASE}/panel/tts/warm`],
     ['/panel/tts/start', `${ROUTE_BASE}/panel/tts/start`],
     ['/panel/tts/config', `${ROUTE_BASE}/panel/tts/config`],
     ['/panel/tts/stop', `${ROUTE_BASE}/panel/tts/stop`],

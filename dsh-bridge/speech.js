@@ -14,14 +14,54 @@ const SPLIT_METHOD = 'cut5'
 /** Voices whose weights this process already loaded, by voice id. */
 const loadedWeights = new Set()
 
-/** One synthesis at a time: a 6 GB card cannot run two reliably. */
-let queue = Promise.resolve()
+/** How many syntheses may run at once. Two slots add GPU contention on this card. */
+const CONCURRENCY = 1
 
-/** Serialise work so a second request cannot start while one is loading. */
+/** Longest a single synthesis may hold the slot. */
+const TASK_TIMEOUT_MS = 150000
+
+/** Recent syntheses with their latency, newest last. */
+const speechStats = []
+
+/** One synthesis at a time: a 6 GB card cannot run two reliably. */
+let running = 0
+const waiting = []
+
+/**
+ * Start a task once a slot is free.
+ *
+ * Two slots let AIRI synthesize the next sentence while the previous one is
+ * still being written, which removes most of the silence between sentences.
+ * Loading weights is guarded separately, so slots never race on them.
+ */
 function serial(task) {
-  const next = queue.then(task, task)
-  queue = next.catch(() => {})
-  return next
+  const start = () => {
+    running += 1
+    const done = () => {
+      running -= 1
+      const next = waiting.shift()
+      if (next)
+        next()
+    }
+    // A request whose client vanished must not hold the only slot forever.
+    const guard = new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(Object.assign(new Error('speech slot timed out'), { status: 504 })), TASK_TIMEOUT_MS)
+      timer.unref?.()
+    })
+    return Promise.race([Promise.resolve().then(task), guard])
+      .then((value) => {
+        done()
+        return value
+      }, (error) => {
+        done()
+        throw error
+      })
+  }
+  if (running < CONCURRENCY)
+    return start()
+  return new Promise((resolve, reject) => {
+    waiting.push(() => start().then(resolve, reject))
+  })
 }
 
 /** Read a whole request body as text. */
@@ -147,14 +187,27 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     return { body: result.body, contentType: result.contentType, voice: resolved }
   }
 
+  /** Load the current voice's weights so the first sentence is not slow. */
+  async function warm() {
+    const voice = catalog.current()
+    if (!voice)
+      return false
+    await ensureWeights(backend().baseUrl, voice, fetchImpl)
+    return true
+  }
+
   return {
     health,
+    warm,
+    /** Recent syntheses, for diagnosing a slow reply. */
+    stats: () => speechStats,
     /** Handler for `POST /v1/audio/speech`. */
     handler(req, res) {
       if (req.method !== 'POST') {
         res.writeHead(405, { 'content-type': 'application/json' })
         return res.end(JSON.stringify({ error: 'method-not-allowed' }))
       }
+      const queuedAt = Date.now()
       serial(async () => {
         let body
         try {
@@ -169,8 +222,19 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
           res.writeHead(400, { 'content-type': 'application/json' })
           return res.end(JSON.stringify({ error: 'empty input' }))
         }
+        const startedAt = Date.now()
         try {
           const result = await synthesize({ input, voice: body?.voice, textLang: body?.text_lang, promptLang: body?.prompt_lang })
+          speechStats.push({
+            at: new Date().toISOString(),
+            chars: input.length,
+            bytes: result.body.byteLength,
+            waitMs: startedAt - queuedAt,
+            synthMs: Date.now() - startedAt,
+            text: input.slice(0, 40),
+          })
+          if (speechStats.length > 40)
+            speechStats.splice(0, speechStats.length - 40)
           res.writeHead(200, {
             'content-type': result.contentType,
             'content-length': String(result.body.byteLength),

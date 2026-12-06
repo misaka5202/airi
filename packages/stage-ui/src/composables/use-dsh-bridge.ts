@@ -12,6 +12,7 @@ import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
 import { sharedOnboardingSteps, useOnboardingStore } from '../stores/onboarding'
 import { useProviderConfigStore } from '../stores/providers/config'
+import { useDshHalfDuplex } from './use-dsh-half-duplex'
 import { useWakeWordsStore } from '../stores/wake-words'
 
 /**
@@ -241,6 +242,9 @@ export async function connectDshBridge(): Promise<DshBridgeStatus> {
     alignDshModel(bridge, consciousness.activeModel, (model) => {
       consciousness.activeModel = model
     })
+
+    // The microphone hears the speaker, so it must stop while AIRI talks.
+    useDshHalfDuplex()
 
     void ensureDefaultWakeWord()
     useDefaultTranscriber()
