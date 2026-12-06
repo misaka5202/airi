@@ -246,6 +246,29 @@ function VoiceTab({ state, note, error, busy, run }) {
   const [source, setSource] = React.useState('all')
   const [draft, setDraft] = React.useState(EMPTY_VOICE)
   const [tts, setTts] = React.useState(null)
+  const [command, setCommand] = React.useState(state.tts?.startCommand ?? '')
+  const [starting, setStarting] = React.useState(false)
+  const [startMsg, setStartMsg] = React.useState(null)
+
+  const loadTts = React.useCallback(() => {
+    request('/tts').then(body => setTts(body.tts)).catch(() => {})
+  }, [])
+
+  const startBackend = React.useCallback(async () => {
+    setStarting(true)
+    setStartMsg(t('ttsStarting'))
+    try {
+      await request('/tts/start', { method: 'POST', body: JSON.stringify({ command }) })
+      setStartMsg(null)
+    }
+    catch (failure) {
+      setStartMsg(failure.message)
+    }
+    finally {
+      setStarting(false)
+      loadTts()
+    }
+  }, [command, loadTts])
 
   const load = React.useCallback(async () => {
     setLoading(true)
@@ -270,8 +293,8 @@ function VoiceTab({ state, note, error, busy, run }) {
   }, [load])
 
   React.useEffect(() => {
-    request('/tts').then(body => setTts(body.tts)).catch(() => {})
-  }, [state.version])
+    loadTts()
+  }, [state.version, loadTts])
 
   const current = state.tts?.voice ?? null
   const saveVoice = () => {
@@ -289,6 +312,11 @@ function VoiceTab({ state, note, error, busy, run }) {
   return (
     <div className="airi-tabpanel">
       <Row label={t('ttsHeading')}><span className="airi-value">{backend}</span></Row>
+      <Row label={t('ttsStartCommand')}>
+        <input className="airi-input" value={command} placeholder={t('ttsStartHint')} onChange={event => setCommand(event.target.value)} />
+        <button className="airi-btn" type="button" disabled={starting} onClick={startBackend}>{t('ttsStart')}</button>
+      </Row>
+      {startMsg && <Row label=""><span className="airi-note">{startMsg}</span></Row>}
       <Row label={t('voiceCurrent')}>
         <span className="airi-value">{current ?? t('voiceNone')}</span>
       </Row>

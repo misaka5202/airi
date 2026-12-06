@@ -80,6 +80,13 @@ const DEFAULT_CONFIG = {
     textLang: 'auto',
     promptLang: 'auto',
     timeoutMs: 60000,
+    /**
+     * Shell command that brings the backend up. The control panel sets it, and
+     * the persisted copy wins, so no machine-specific path lives in the repo.
+     */
+    startCommand: '',
+    /** Wait this long for a freshly started backend to answer. */
+    startTimeoutMs: 180000,
   },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
@@ -145,6 +152,10 @@ function readConfig(raw) {
       config.tts.promptLang = tts.promptLang.trim() || 'auto'
     if (Number.isFinite(tts.timeoutMs))
       config.tts.timeoutMs = Math.min(300000, Math.max(5000, Math.trunc(tts.timeoutMs)))
+    if (typeof tts.startCommand === 'string')
+      config.tts.startCommand = tts.startCommand.trim()
+    if (Number.isFinite(tts.startTimeoutMs))
+      config.tts.startTimeoutMs = Math.min(600000, Math.max(10000, Math.trunc(tts.startTimeoutMs)))
   }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
@@ -832,6 +843,46 @@ export function apply(ctx, rawConfig) {
   const catalog = createCatalog({ readState: readSaved, writeState: writeSaved })
   const speech = createSpeech({ config, catalog })
 
+  /**
+   * The backend is a separate process on this machine. The panel stores the
+   * command that starts it, and a speech request starts it on demand instead of
+   * failing with an empty voice, so a restarted machine recovers by itself.
+   */
+  const ttsStartCommand = () => String(saved.ttsStart ?? config.tts.startCommand ?? '').trim()
+  let ttsStarting = null
+  const waitTts = async (deadline) => {
+    for (;;) {
+      const health = await speech.health()
+      if (health?.reachable || Date.now() >= deadline)
+        return health
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+  }
+  const ensureTts = async () => {
+    const health = await speech.health()
+    if (!health?.enabled || health.reachable)
+      return health
+    const command = ttsStartCommand()
+    if (command === '')
+      return health
+    if (ttsStarting)
+      return await ttsStarting
+    ttsStarting = (async () => {
+      try {
+        const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true })
+        child.unref()
+        console.info(`[airi-bridge] starting the TTS backend: ${command}`)
+      }
+      catch (error) {
+        console.warn(`[airi-bridge] cannot start the TTS backend: ${error?.message ?? error}`)
+      }
+      const result = await waitTts(Date.now() + config.tts.startTimeoutMs)
+      ttsStarting = null
+      return result
+    })()
+    return await ttsStarting
+  }
+
   const uiState = () => ({
     ok: true,
     version: PACKAGE_VERSION,
@@ -842,7 +893,12 @@ export function apply(ctx, rawConfig) {
     persona: config.persona === '' ? null : config.persona,
     bridgeBaseUrl: `http://${config.host}:${boundPort}/v1/`,
     airi: petStatus(),
-    tts: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, voice: catalog.current()?.id ?? null },
+    tts: {
+      backend: config.tts.backend,
+      baseUrl: config.tts.baseUrl,
+      voice: catalog.current()?.id ?? null,
+      startCommand: ttsStartCommand(),
+    },
   })
 
   /**
@@ -990,7 +1046,27 @@ export function apply(ctx, rawConfig) {
 
   mount(`${ROUTE_BASE}/v1/models`, createModels(openAiDeps))
   mount(`${ROUTE_BASE}/v1/chat/completions`, createChatCompletions(openAiDeps))
-  mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(speech.handler))
+  mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(async (req, res) => {
+    if (req.method === 'POST')
+      await ensureTts()
+    return speech.handler(req, res)
+  }))
+
+  mount(`${ROUTE_BASE}/panel/tts/start`, async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    if (typeof body?.command === 'string')
+      saved = saveState(config, { ...saved, ttsStart: body.command.trim() })
+    const health = await ensureTts()
+    sendJson(res, 200, { ok: true, command: ttsStartCommand(), tts: health })
+  })
 
   mount(`${ROUTE_BASE}/v1/audio/voices`, withCors(async (req, res) => {
     if (req.method !== 'GET')
@@ -1028,6 +1104,7 @@ export function apply(ctx, rawConfig) {
     ['/panel/voices', `${ROUTE_BASE}/panel/voices`],
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
+    ['/panel/tts/start', `${ROUTE_BASE}/panel/tts/start`],
   ])
 
   const recentRequests = []
