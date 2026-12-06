@@ -104,12 +104,38 @@ function toMessages(list) {
             .map((part) => part.text)
             .join('')
         : ''
-    const trimmed = text.trim()
+    // Stage control tokens are UI directives. Left in the history they make the
+    // provider reject the whole conversation.
+    const cleaned = raw.role === 'assistant' ? text.replace(/<\|[^|]*\|>/g, ' ') : text
+    const trimmed = cleaned.trim()
     if (trimmed === '')
       continue
+    const previous = messages[messages.length - 1]
+    if (previous && previous.role === raw.role) {
+      // Repeated turns with no answer between them read as one message. Leaving
+      // them apart makes the model answer nothing at all.
+      previous.content[0].text = `${previous.content[0].text}
+${trimmed}`.slice(0, 16000)
+      continue
+    }
     messages.push({ role: raw.role, content: [{ type: 'text', text: trimmed.slice(0, 16000) }] })
   }
-  return messages
+  return flattenConversation(messages)
+}
+
+/**
+ * The Harness stream rejects a request whose history holds an assistant turn,
+ * so earlier turns travel as a transcript inside one user message.
+ */
+function flattenConversation(messages) {
+  const last = messages[messages.length - 1]
+  const history = messages.slice(0, -1)
+  if (!last || history.length === 0)
+    return messages
+  const lines = history.map(entry => `${entry.role === 'assistant' ? '伊噜' : '用户'}：${entry.content[0].text}`)
+  const header = ['之前的对话：', ...lines, '', '现在用户说：'].join(String.fromCharCode(10))
+  const transcript = `${header}${last.content[0].text}`
+  return [{ role: 'user', content: [{ type: 'text', text: transcript.slice(0, 16000) }] }]
 }
 
 /** Collect `system` + `developer` messages into one system prompt. */
@@ -164,10 +190,13 @@ async function* runTurn(route, options) {
   try {
     for await (const chunk of attempt(route.model)) {
       if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') {
-        if (rejectedName(String(chunk.reason?.failure?.message ?? ''))) {
+        const message = String(chunk.reason?.failure?.message ?? chunk.reason?.failure?.code ?? 'stream failed')
+        if (rejectedName(message)) {
           rejected = true
           break
         }
+        // An error the provider reported is a failure, not an empty answer.
+        throw new Error(message)
       }
       yield chunk
     }
@@ -182,6 +211,15 @@ async function* runTurn(route, options) {
     return
   for await (const chunk of attempt(fallback))
     yield chunk
+}
+
+/** Stream outcomes, so a silent client can be told apart from a silent model. */
+export const streamStats = []
+
+function recordStream(entry) {
+  streamStats.push(entry)
+  if (streamStats.length > 30)
+    streamStats.shift()
 }
 
 export function createChatCompletions({ resolveRoute, persona, allowedOrigins }) {
@@ -216,7 +254,13 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     // The panel shows this trace, and a client that names a model the provider
     // cannot serve is the first thing to look at when a reply comes back empty.
     if (typeof route.record === 'function')
-      route.record({ model: route.model, stream: body.stream === true, messages: messages.length })
+      route.record({
+        model: route.model,
+        stream: body.stream === true,
+        messages: messages.length,
+        // The exact shape the client sent, so a hang can be reproduced offline.
+        body: JSON.stringify(body).slice(0, 20000),
+      })
     const stream = body.stream === true
     const id = completionId()
     const created = Math.floor(Date.now() / 1000)
@@ -256,7 +300,17 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       'x-accel-buffering': 'no',
       ...(cors ?? {}),
     })
-    const frame = (payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+    let frames = 0
+    let chars = 0
+    const first = () => {
+      frames += 1
+      res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model: route.model, choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })}
+
+`)
+    }
+    const frame = (payload) => { frames += 1; res.write(`data: ${JSON.stringify(payload)}
+
+`) }
     const delta = (content, finish) => frame({
       id,
       object: 'chat.completion.chunk',
@@ -266,19 +320,27 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     })
 
     const controller = new AbortController()
-    res.on('close', () => controller.abort())
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        recordStream({ at: new Date().toISOString(), model: route.model, chars, frames, closed: true })
+        console.warn('[airi-bridge] the client closed the stream early')
+      }
+      controller.abort()
+    })
 
     let usage
     try {
-      delta('')
+      first()
       for await (const chunk of runTurn(route, {
         provider: route.provider,
         system,
         messages,
         signal: controller.signal,
       })) {
-        if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
+        if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
+          chars += chunk.text.length
           delta(chunk.text)
+        }
         if (chunk?.type === 'usage')
           usage = toOpenAiUsage(chunk.usage)
       }
@@ -298,6 +360,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     }
     catch (error) {
       if (!controller.signal.aborted) {
+        recordStream({ at: new Date().toISOString(), model: route.model, chars, frames, closed: false, error: String(error?.message ?? error).slice(0, 400) })
         frame({ id, object: 'chat.completion.chunk', created, model: route.model, choices: [], error: { message: String(error?.message ?? error) } })
         res.write('data: [DONE]\n\n')
       }

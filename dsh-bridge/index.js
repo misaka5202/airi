@@ -25,7 +25,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
+import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, streamStats } from './openai.js'
 import { createSpeech } from './speech.js'
 import { createCatalog } from './voices.js'
 
@@ -1373,7 +1373,7 @@ export function apply(ctx, rawConfig) {
     }
 
     if (path === '/debug/requests') {
-      return sendJson(res, 200, { requests: recentRequests, chats: chatTrace })
+      return sendJson(res, 200, { requests: recentRequests, chats: chatTrace, streams: streamStats })
     }
     recentRequests.push({ at: new Date().toISOString(), method: req.method, path, origin: req.headers?.origin ?? null })
     if (recentRequests.length > 40)
