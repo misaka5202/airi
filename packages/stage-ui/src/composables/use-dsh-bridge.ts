@@ -79,6 +79,10 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
   'settings/hearing/active-provider': 'sherpaw-transcription',
   'settings/hearing/active-model': 'paraformer-zh-en',
+  // Continuous listening answers without a button press, so a transcript must
+  // reach the chat on its own.
+  'settings/hearing/input-mode': 'always-on',
+  'settings/hearing/auto-send-enabled': 'true',
   // Speech runs on a local GPT-SoVITS server that the bridge reaches, so the page
   // loads no weights and the browser needs no GPU adapter.
   'settings/speech/enabled': 'true',
@@ -128,6 +132,13 @@ export function useDefaultTranscriber() {
       if (storage.getItem(key) === INVALID_TRANSCRIBER_MODEL)
         storage.setItem(key, value)
     }
+
+    // The microphone preference stores one device id. A record written as an
+    // object becomes the string `[object InputDeviceInfo]`, which matches no
+    // device and opens a silent default, so the broken value is dropped.
+    const inputDevice = storage.getItem('settings/audio/input')
+    if (inputDevice && (inputDevice.startsWith('[object ') || inputDevice === 'undefined'))
+      storage.removeItem('settings/audio/input')
 
     const rows = JSON.parse(storage.getItem(PROVIDER_ROWS_KEY) || '{}') as Record<string, unknown>
     let changed = false
