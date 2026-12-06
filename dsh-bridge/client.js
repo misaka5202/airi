@@ -544,22 +544,6 @@ function VoiceTab({ state, note, error, busy, run }) {
       setStartMsg(failure.message);
     }
   }, [voiceDir, proxy]);
-  import_react.default.useEffect(() => {
-    if (!job || job.phase === "done" || job.phase === "failed")
-      return void 0;
-    const timer = setInterval(async () => {
-      try {
-        const body = await request("/voice/import");
-        setJob(body.job);
-        if (body.job?.phase === "done") {
-          setStartMsg(null);
-          await load();
-        }
-      } catch {
-      }
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [job, load]);
   const importRepo = import_react.default.useCallback(async (repo) => {
     setStartMsg(`${t("voiceImporting")} ${repo}`);
     try {
@@ -604,6 +588,22 @@ function VoiceTab({ state, note, error, busy, run }) {
     const timer = setTimeout(load, 250);
     return () => clearTimeout(timer);
   }, [load]);
+  import_react.default.useEffect(() => {
+    if (!job || job.phase === "done" || job.phase === "failed")
+      return void 0;
+    const timer = setInterval(async () => {
+      try {
+        const body = await request("/voice/import");
+        setJob(body.job);
+        if (body.job?.phase === "done") {
+          setStartMsg(null);
+          await load();
+        }
+      } catch {
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [job, load]);
   import_react.default.useEffect(() => {
     loadTts();
   }, [state.version, loadTts]);

@@ -275,25 +275,6 @@ function VoiceTab({ state, note, error, busy, run }) {
     }
   }, [voiceDir, proxy])
 
-  // The weights of one repository are a few hundred megabytes, so the panel
-  // polls the report instead of holding a request open.
-  React.useEffect(() => {
-    if (!job || job.phase === 'done' || job.phase === 'failed')
-      return undefined
-    const timer = setInterval(async () => {
-      try {
-        const body = await request('/voice/import')
-        setJob(body.job)
-        if (body.job?.phase === 'done') {
-          setStartMsg(null)
-          await load()
-        }
-      }
-      catch {}
-    }, 1500)
-    return () => clearInterval(timer)
-  }, [job, load])
-
   const importRepo = React.useCallback(async (repo) => {
     setStartMsg(`${t('voiceImporting')} ${repo}`)
     try {
@@ -346,6 +327,26 @@ function VoiceTab({ state, note, error, busy, run }) {
     const timer = setTimeout(load, 250)
     return () => clearTimeout(timer)
   }, [load])
+
+  // The weights of one repository are a few hundred megabytes, so the panel
+  // polls the report instead of holding a request open. Declared after `load`
+  // because the callback closes over it.
+  React.useEffect(() => {
+    if (!job || job.phase === 'done' || job.phase === 'failed')
+      return undefined
+    const timer = setInterval(async () => {
+      try {
+        const body = await request('/voice/import')
+        setJob(body.job)
+        if (body.job?.phase === 'done') {
+          setStartMsg(null)
+          await load()
+        }
+      }
+      catch {}
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [job, load])
 
   React.useEffect(() => {
     loadTts()
