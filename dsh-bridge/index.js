@@ -21,7 +21,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin } from './openai.js'
@@ -324,13 +324,15 @@ function stateFileOf(config) {
     ? config.stateDir
     : (process.env.DSH_PROFILE_DIR
         ? join(process.env.DSH_PROFILE_DIR, 'airi-bridge')
-        : join(tmpdir(), 'airi-bridge'))
+        // A temp directory is cleared by the system, and the catalogue of
+        // downloaded voices must survive a reboot.
+        : join(homedir(), '.airi-bridge'))
   return join(dir, 'state.json')
 }
 
 function loadState(config) {
   const file = stateFileOf(config)
-  const empty = { model: config.model, pid: null, airi: null, voices: [], currentVoice: '', updatedAt: null }
+  const empty = { model: config.model, pid: null, airi: null, voices: [], currentVoice: '', ttsStart: '', voicesDir: '', proxy: '', ffmpeg: '', updatedAt: null }
   try {
     if (!existsSync(file))
       return empty
@@ -341,6 +343,10 @@ function loadState(config) {
       airi: parsed?.airi && typeof parsed.airi === 'object' ? parsed.airi : null,
       voices: Array.isArray(parsed?.voices) ? parsed.voices : [],
       currentVoice: typeof parsed?.currentVoice === 'string' ? parsed.currentVoice : '',
+      ttsStart: typeof parsed?.ttsStart === 'string' ? parsed.ttsStart : '',
+      voicesDir: typeof parsed?.voicesDir === 'string' ? parsed.voicesDir : '',
+      proxy: typeof parsed?.proxy === 'string' ? parsed.proxy : '',
+      ffmpeg: typeof parsed?.ffmpeg === 'string' ? parsed.ffmpeg : '',
       updatedAt: parsed?.updatedAt ?? null,
     }
   }
