@@ -232,6 +232,12 @@ function readBody(req, limit = MAX_BODY_BYTES) {
       }
     })
     req.on('error', reject)
+    // A client that disconnects mid-body never fires `end`, so the promise must
+    // settle on `close` or the handler waits forever.
+    req.on('close', () => {
+      if (!req.complete)
+        reject(new Error('client-closed'))
+    })
   })
 }
 

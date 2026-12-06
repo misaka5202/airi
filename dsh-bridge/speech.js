@@ -38,6 +38,12 @@ function readBody(req) {
       }
     })
     req.on('error', reject)
+    // A client that disconnects mid-body never fires `end`. Without this the
+    // promise stays pending and wedges the one-at-a-time synthesis queue.
+    req.on('close', () => {
+      if (!req.complete)
+        reject(Object.assign(new Error('client closed the request'), { status: 499 }))
+    })
   })
 }
 
