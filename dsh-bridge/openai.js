@@ -147,6 +147,43 @@ function toOpenAiUsage(raw) {
   }
 }
 
+/**
+ * Run one chat turn, retrying with the Harness selection when the provider
+ * rejects the requested model name.
+ *
+ * Clients copy model ids freely, and a speech id reaching chat produced an empty
+ * reply with only a `finish` event. The provider names the rejected model in the
+ * failure, so the retry is decided on that message instead of guessing.
+ */
+async function* runTurn(route, options) {
+  const fallback = route.selectionModel
+  const attempt = model => route.llm.stream({ ...options, model })
+  const rejectedName = message => /unknown model|has no model|model not found/i.test(message)
+    && Boolean(fallback) && fallback !== route.model
+  let rejected = false
+  try {
+    for await (const chunk of attempt(route.model)) {
+      if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') {
+        if (rejectedName(String(chunk.reason?.failure?.message ?? ''))) {
+          rejected = true
+          break
+        }
+      }
+      yield chunk
+    }
+  }
+  catch (error) {
+    // A provider may also fail the call itself instead of reporting a reason.
+    if (!rejectedName(String(error?.message ?? error)))
+      throw error
+    rejected = true
+  }
+  if (!rejected)
+    return
+  for await (const chunk of attempt(fallback))
+    yield chunk
+}
+
 export function createChatCompletions({ resolveRoute, persona, allowedOrigins }) {
   return async (req, res) => {
     const cors = corsHeaders(req, allowedOrigins)
@@ -176,6 +213,10 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
 
     // An empty persona means the client owns the prompt entirely.
     const system = toSystem(body.messages) || persona || undefined
+    // The panel shows this trace, and a client that names a model the provider
+    // cannot serve is the first thing to look at when a reply comes back empty.
+    if (typeof route.record === 'function')
+      route.record({ model: route.model, stream: body.stream === true, messages: messages.length })
     const stream = body.stream === true
     const id = completionId()
     const created = Math.floor(Date.now() / 1000)
@@ -184,9 +225,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       let answer = ''
       let usage
       try {
-        for await (const chunk of route.llm.stream({
+        for await (const chunk of runTurn(route, {
           provider: route.provider,
-          model: route.model,
           system,
           messages,
         })) {
@@ -231,9 +271,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     let usage
     try {
       delta('')
-      for await (const chunk of route.llm.stream({
+      for await (const chunk of runTurn(route, {
         provider: route.provider,
-        model: route.model,
         system,
         messages,
         signal: controller.signal,

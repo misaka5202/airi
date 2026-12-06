@@ -128,6 +128,22 @@ export async function wireDshProvider(bridge: DshBridgeInfo, options: WireOption
     if (bridge.model)
       options.selectModel?.(bridge.model)
   }
-
   return DSH_PROVIDER_ID
+}
+
+/**
+ * Replace a chat model the bridge cannot serve.
+ *
+ * A stored selection survives the switch to this provider, so an app that once
+ * used another model keeps its id. That id is not a Harness model, and the
+ * bridge answers an unknown name with an empty reply. The bridge reports the
+ * model it serves, so the seat is corrected instead of left dead.
+ *
+ * @returns true when the selection changed
+ */
+export function alignDshModel(model: string | undefined, activeModel: string | undefined, selectModel: (model: string) => void): boolean {
+  if (!model || model === activeModel)
+    return false
+  selectModel(model)
+  return true
 }

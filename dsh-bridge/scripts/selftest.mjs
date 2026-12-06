@@ -95,7 +95,7 @@ const completion = await (await post('/v1/chat/completions', {
   model: 'fake-model',
   messages: [{ role: 'user', content: '你好' }],
 })).json()
-check('openai completion content', completion.choices?.[0]?.message?.content === '你好，我是桌宠', JSON.stringify(completion.choices))
+check('openai completion content', completion.choices?.[0]?.message?.content === '你好，我是桌宠', JSON.stringify(completion))
 check(
   'completion reports the harness token usage',
   completion.usage?.prompt_tokens === 3 && completion.usage?.completion_tokens === 4,

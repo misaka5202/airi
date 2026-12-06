@@ -256,7 +256,64 @@ function toMessages(history, limit) {
 }
 
 /** Read the model the Harness currently uses; never writes host configuration. */
-function currentRoute(harness, modelOverride) {
+/**
+ * Whether a provider can serve a model name.
+ *
+ * The registry lookup is authoritative. A provider that declares no list still
+ * accepts the name, because this bundle must stay usable on a profile whose
+ * registry is sparse.
+ */
+function modelAccepted(harness, providerId, model) {
+  const llm = harness.llm
+  if (typeof model !== 'string' || model === '')
+    return false
+  try {
+    // A registry that answers with nothing means "no such model", so the value
+    // itself decides, not just the absence of an error.
+    return Boolean(modelInfo(llm, providerId, model))
+  }
+  catch {
+    return false
+  }
+}
+
+function modelInfo(llm, providerId, model) {
+  const resolve = llm?.resolveModelInfo
+  if (typeof resolve !== 'function')
+    return declaredModelInfo(llm, providerId, model)
+  return resolve.call(llm, providerId, model)
+}
+
+function declaredModelInfo(llm, providerId, model) {
+  const provider = llm?.listProviders?.().find(entry => entry?.id === providerId)
+  const models = Array.isArray(provider?.models) ? provider.models : []
+  const match = models.find(entry => (typeof entry === 'string' ? entry : entry?.id) === model)
+  if (!match)
+    throw new Error(`unknown model: ${model}`)
+  return typeof match === 'string' ? { id: match } : match
+}
+
+/** Model ids one provider declares, used to reject a name it cannot serve. */
+function knownModels(harness, providerId) {
+  try {
+    const provider = harness.llm?.listProviders?.().find(entry => entry?.id === providerId)
+    const models = Array.isArray(provider?.models) ? provider.models : []
+    return models.map(model => (typeof model === 'string' ? model : model?.id)).filter(Boolean)
+  }
+  catch {
+    return []
+  }
+}
+
+/**
+ * Which provider and model a request uses.
+ *
+ * `trusted` marks a name this bridge owns, the panel pin or the Harness
+ * selection. An untrusted name comes from a client and must exist on the
+ * provider, because some clients copy the speech model id into chat and the
+ * provider then answers `UNKNOWN_MODEL` with no text at all.
+ */
+function currentRoute(harness, modelOverride, trusted = true) {
   const llm = harness.llm
   if (!llm || typeof llm.stream !== 'function')
     return { error: 'llm-unavailable' }
@@ -269,9 +326,13 @@ function currentRoute(harness, modelOverride) {
     selection = undefined
   }
 
-  if (selection?.provider && selection?.model) {
-    const model = typeof modelOverride === 'string' && modelOverride.trim() !== '' ? modelOverride.trim() : selection.model
-    return { llm, provider: selection.provider, model, source: 'harness' }
+  if (selection?.provider && selection.model) {
+    const wanted = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+    const declared = knownModels(harness, selection.provider)
+    const accepted = trusted || wanted === '' || declared.length === 0 || declared.includes(wanted) || modelAccepted(harness, selection.provider, wanted)
+    const usable = accepted ? wanted : ''
+    const model = usable !== '' ? usable : selection.model
+    return { llm, provider: selection.provider, model, selectionModel: selection.model, substituted: wanted !== '' && usable === '', source: 'harness' }
   }
 
   // Fallback for a profile whose default-model service knows nothing yet: ask
@@ -286,7 +347,8 @@ function currentRoute(harness, modelOverride) {
   if (!provider)
     return { error: 'no-model-selected' }
 
-  const model = firstModelOf(provider)
+  const selectionModel = firstModelOf(provider)
+  const model = selectionModel
   if (!model)
     return { error: 'no-model-selected' }
   return { llm, provider: provider.id, model, source: 'provider-registry' }
@@ -1120,8 +1182,25 @@ export function apply(ctx, rawConfig) {
 
   // OpenAI-compatible surface: any OpenAI client reaches the Harness model
   // through one base URL, so no client keeps its own provider settings.
+  /** Last chat calls, so an empty reply can be traced without a debugger. */
+  const chatTrace = []
   const openAiDeps = {
-    resolveRoute: (modelOverride) => currentRoute(resolveHarness(), modelOverride || saved.model),
+    resolveRoute: (modelOverride) => {
+      const clientModel = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+      const route = clientModel === ''
+        ? currentRoute(resolveHarness(), saved.model)
+        : currentRoute(resolveHarness(), clientModel, false)
+      if (route.error)
+        return route
+      return {
+        ...route,
+        record: (info) => {
+          chatTrace.push({ at: new Date().toISOString(), ...info })
+          if (chatTrace.length > 20)
+            chatTrace.shift()
+        },
+      }
+    },
     persona: config.persona,
     allowedOrigins: config.allowedOrigins,
   }
@@ -1206,7 +1285,7 @@ export function apply(ctx, rawConfig) {
     }
 
     if (path === '/debug/requests') {
-      return sendJson(res, 200, { requests: recentRequests })
+      return sendJson(res, 200, { requests: recentRequests, chats: chatTrace })
     }
     recentRequests.push({ at: new Date().toISOString(), method: req.method, path, origin: req.headers?.origin ?? null })
     if (recentRequests.length > 40)

@@ -6,7 +6,7 @@
  * lands in the console.
  */
 
-import { probeDshBridge, wireDshProvider } from '../libs/dsh-bridge'
+import { probeDshBridge, wireDshProvider, alignDshModel } from '../libs/dsh-bridge'
 import { kwsVocabularyModel } from '../libs/voice/kws-model'
 import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
@@ -223,6 +223,12 @@ export async function connectDshBridge(): Promise<DshBridgeStatus> {
       selectModel: (model: string) => {
         consciousness.activeModel = model
       },
+    })
+
+    // A stale chat model survives the switch to this provider and the bridge
+    // answers it with an empty reply, so the served model wins here.
+    alignDshModel(bridge.model, consciousness.activeModel, (model) => {
+      consciousness.activeModel = model
     })
 
     void ensureDefaultWakeWord()
