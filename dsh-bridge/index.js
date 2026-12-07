@@ -26,6 +26,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, streamStats } from './openai.js'
+import { createFactorio } from './factorio.js'
 import { createSpeech } from './speech.js'
 import { createCatalog } from './voices.js'
 
@@ -117,6 +118,14 @@ const DEFAULT_CONFIG = {
   /** Where the runtime state file lives. Empty means the Harness profile dir. */
   stateDir: '',
   /**
+   * Factorio control for the chat tools. AIRI calls the mod through this
+   * bridge, so the browser never talks to RCON itself.
+   */
+  factorio: {
+    enabled: true,
+    rconUrl: 'http://127.0.0.1:24180',
+  },
+  /**
    * The stage app this bridge starts on request. Disabled until a command is
    * given, so a profile that never edits the config spawns nothing.
    */
@@ -176,6 +185,14 @@ function readConfig(raw) {
       config.tts.ffmpeg = tts.ffmpeg.trim()
     if (Number.isFinite(tts.idleStopMinutes))
       config.tts.idleStopMinutes = Math.min(1440, Math.max(0, Math.trunc(tts.idleStopMinutes)))
+  }
+  if (source.factorio && typeof source.factorio === 'object') {
+    const factorio = source.factorio
+    config.factorio = { ...config.factorio }
+    if (typeof factorio.enabled === 'boolean')
+      config.factorio.enabled = factorio.enabled
+    if (typeof factorio.rconUrl === 'string')
+      config.factorio.rconUrl = factorio.rconUrl.trim()
   }
   if (source.airi && typeof source.airi === 'object') {
     const airi = source.airi
@@ -936,6 +953,7 @@ export function apply(ctx, rawConfig) {
   }
   const catalog = createCatalog({ readState: readSaved, writeState: writeSaved })
   const speech = createSpeech({ config, catalog })
+  const factorio = createFactorio({ config, log: message => console.warn(`[airi-bridge] ${message}`) })
 
   /**
    * The backend is a separate process on this machine. The panel stores the
@@ -1342,6 +1360,51 @@ export function apply(ctx, rawConfig) {
 
   // Short paths on the standalone listener, so a client configures
   // `http://127.0.0.1:5199/v1/` and nothing else.
+  // Factorio control. AIRI calls these through the chat tools, so a tool call
+  // becomes one HTTP request and never builds Lua itself.
+  mount(`${ROUTE_BASE}/panel/factorio/state`, withCors(async (req, res) => {
+    sendJson(res, 200, await factorio.state())
+  }))
+
+  mount(`${ROUTE_BASE}/panel/factorio/command`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    sendJson(res, 200, await factorio.command(String(body?.input ?? '')))
+  }))
+
+  mount(`${ROUTE_BASE}/panel/factorio/ops`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    sendJson(res, 200, await factorio.ops(body?.calls))
+  }))
+
+  mount(`${ROUTE_BASE}/panel/factorio/say`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    sendJson(res, 200, await factorio.say(body?.text))
+  }))
+
   const aliases = new Map([
     ['/v1/models', `${ROUTE_BASE}/v1/models`],
     ['/v1/chat/completions', `${ROUTE_BASE}/v1/chat/completions`],
@@ -1354,6 +1417,10 @@ export function apply(ctx, rawConfig) {
     ['/panel/state', `${ROUTE_BASE}/panel/state`],
     ['/panel/model', `${ROUTE_BASE}/panel/model`],
     ['/panel/airi', `${ROUTE_BASE}/panel/airi`],
+    ['/panel/factorio/state', `${ROUTE_BASE}/panel/factorio/state`],
+    ['/panel/factorio/command', `${ROUTE_BASE}/panel/factorio/command`],
+    ['/panel/factorio/ops', `${ROUTE_BASE}/panel/factorio/ops`],
+    ['/panel/factorio/say', `${ROUTE_BASE}/panel/factorio/say`],
     ['/panel/voices', `${ROUTE_BASE}/panel/voices`],
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
@@ -1386,7 +1453,16 @@ export function apply(ctx, rawConfig) {
 
   const server = createServer((req, res) => {
     try {
-      return handleStandalone(req, res)
+      // An async handler rejects instead of throwing, and a rejection here
+      // would end the app the same way a throw does.
+      Promise.resolve(handleStandalone(req, res)).catch((error) => {
+        console.warn(`[airi-bridge] request failed: ${error?.message ?? error}`)
+        try {
+          sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+        }
+        catch {}
+      })
+      return
     }
     catch (error) {
       // A throw here escapes into the host event loop and ends the app.
@@ -1398,7 +1474,7 @@ export function apply(ctx, rawConfig) {
     }
   })
 
-  const handleStandalone = (req, res) => {
+  const handleStandalone = async (req, res) => {
     let path
     try {
       path = new URL(req.url, 'http://127.0.0.1').pathname
@@ -1434,10 +1510,12 @@ export function apply(ctx, rawConfig) {
         res.end()
         return
       }
+      const factorioHealth = await factorio.health()
       return sendJson(res, 200, {
         ok: true,
         bridge: `http://${config.host}:${boundPort}/v1/`,
         ...model,
+        factorio: factorioHealth,
       }, headers)
     }
 
