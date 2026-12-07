@@ -60,6 +60,15 @@ web server.
 
 `/models`, `/chat`, and `/state` stay as short aliases of the same handlers.
 
+## Tools
+
+`POST /v1/chat/completions` carries OpenAI tool declarations through to the
+Harness and returns the tool calls it makes, in both the streaming and the plain
+form. Tool results come back as `role: "tool"` messages. A client that drives
+another program, such as the Factorio agent, needs nothing else: point its
+`baseURL` at `http://127.0.0.1:5199/v1/` and its model at the id from
+`/v1/models`.
+
 ## Persona
 
 `persona` in the plugin config is empty by default. The bridge then sends no system

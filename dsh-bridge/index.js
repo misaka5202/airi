@@ -1385,6 +1385,20 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => () => clearInterval(idleWatchdog))
 
   const server = createServer((req, res) => {
+    try {
+      return handleStandalone(req, res)
+    }
+    catch (error) {
+      // A throw here escapes into the host event loop and ends the app.
+      console.warn(`[airi-bridge] request failed: ${error?.message ?? error}`)
+      try {
+        sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+      }
+      catch {}
+    }
+  })
+
+  const handleStandalone = (req, res) => {
     let path
     try {
       path = new URL(req.url, 'http://127.0.0.1').pathname
@@ -1436,7 +1450,7 @@ export function apply(ctx, rawConfig) {
       return sendJson(res, 404, { ok: false, error: 'not-found', path })
 
     return route.handler(req, res)
-  })
+  }
 
   /** Port the listener actually owns, which a stale instance can move up. */
   let boundPort = config.port

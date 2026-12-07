@@ -88,44 +88,109 @@ export function corsHeaders(req, allowed) {
   }
 }
 
-/** Flatten OpenAI message content into one text block per message. */
+/** Read the text of one OpenAI content value. */
+function contentText(value) {
+  if (typeof value === 'string')
+    return value
+  if (!Array.isArray(value))
+    return ''
+  return value
+    .filter(part => part?.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text)
+    .join('')
+}
+
+/** Translate one OpenAI tool declaration into a Harness declaration. */
+function toToolDeclaration(raw) {
+  const source = raw?.function ?? raw
+  const name = typeof source?.name === 'string' ? source.name : ''
+  if (name === '')
+    return undefined
+  const description = typeof source.description === 'string' ? source.description : ''
+  const parameters = source.parameters ?? source.input_schema
+  return {
+    name,
+    description,
+    parameters: parameters ?? { type: 'object', properties: {} },
+  }
+}
+
+/** Translate `body.tools` into declarations the Harness accepts. */
+export function toTools(list) {
+  if (!Array.isArray(list))
+    return []
+  return list.map(toToolDeclaration).filter(Boolean)
+}
+
+/**
+ * Translate OpenAI messages into Harness messages.
+ *
+ * Tool conversations must travel as real assistant and tool turns: the Harness
+ * rejects a synthesized assistant message without a `source`, and a flattened
+ * transcript would hide the tool results the model is answering from.
+ */
 function toMessages(list) {
   if (!Array.isArray(list))
     return []
   const messages = []
+  let toolTurn = false
   for (const raw of list) {
-    if (!raw || (raw.role !== 'user' && raw.role !== 'assistant'))
+    if (!raw)
       continue
-    const text = typeof raw.content === 'string'
-      ? raw.content
-      : Array.isArray(raw.content)
-        ? raw.content
-            .filter((part) => part?.type === 'text' && typeof part.text === 'string')
-            .map((part) => part.text)
-            .join('')
-        : ''
-    // Stage control tokens are UI directives. Left in the history they make the
-    // provider reject the whole conversation.
-    const cleaned = raw.role === 'assistant' ? text.replace(/<\|[^|]*\|>/g, ' ') : text
-    const trimmed = cleaned.trim()
+    if (raw.role === 'tool') {
+      toolTurn = true
+      const callId = typeof raw.tool_call_id === 'string' ? raw.tool_call_id : ''
+      const text = contentText(raw.content) || JSON.stringify(raw.content ?? '')
+      messages.push({
+        role: 'tool',
+        toolCallId: callId,
+        source: { kind: 'tool', callId },
+        content: [{ type: 'text', text: text.slice(0, 16000) }],
+      })
+      continue
+    }
+    if (raw.role !== 'user' && raw.role !== 'assistant')
+      continue
+    const text = contentText(raw.content)
+    if (raw.role === 'assistant') {
+      const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls : []
+      if (calls.length > 0)
+        toolTurn = true
+      const content = []
+      if (text.trim() !== '')
+        content.push({ type: 'text', text: text.trim().slice(0, 16000) })
+      for (const call of calls) {
+        content.push({
+          type: 'tool-call',
+          id: typeof call.id === 'string' ? call.id : `call-${content.length}`,
+          name: typeof call?.function?.name === 'string' ? call.function.name : '',
+          arguments: typeof call?.function?.arguments === 'string' ? call.function.arguments : '{}',
+        })
+      }
+      if (content.length > 0)
+        messages.push({ role: 'assistant', source: { kind: 'model' }, content })
+      continue
+    }
+    const trimmed = text.trim()
     if (trimmed === '')
       continue
     const previous = messages[messages.length - 1]
-    if (previous && previous.role === raw.role) {
-      // Repeated turns with no answer between them read as one message. Leaving
-      // them apart makes the model answer nothing at all.
+    if (previous && previous.role === 'user' && previous.content.length === 1) {
+      // Repeated user turns with no answer between them read as one message.
       previous.content[0].text = `${previous.content[0].text}
 ${trimmed}`.slice(0, 16000)
       continue
     }
-    messages.push({ role: raw.role, content: [{ type: 'text', text: trimmed.slice(0, 16000) }] })
+    messages.push({ role: 'user', content: [{ type: 'text', text: trimmed.slice(0, 16000) }] })
   }
-  return flattenConversation(messages)
+  // A tool conversation keeps its own shape. Anything else travels flattened,
+  // because an assistant text turn used to break the provider stream.
+  return toolTurn ? messages : flattenConversation(messages)
 }
 
 /**
- * The Harness stream rejects a request whose history holds an assistant turn,
- * so earlier turns travel as a transcript inside one user message.
+ * The Harness stream rejects a request whose history holds a plain assistant
+ * turn, so earlier turns travel as a transcript inside one user message.
  */
 function flattenConversation(messages) {
   const last = messages[messages.length - 1]
@@ -242,8 +307,10 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     }
 
     const messages = toMessages(body.messages)
-    if (messages.length === 0 || messages[messages.length - 1].role !== 'user')
-      return sendJson(res, 400, { error: { message: 'last message must be a user message', type: 'invalid_request_error' } }, cors)
+    // A tool conversation ends on a tool result, which the model answers next.
+    const last = messages[messages.length - 1]
+    if (!last || (last.role !== 'user' && last.role !== 'tool'))
+      return sendJson(res, 400, { error: { message: 'last message must be a user or tool message', type: 'invalid_request_error' } }, cors)
 
     const route = resolveRoute(body.model)
     if (route.error)
@@ -251,6 +318,9 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
 
     // An empty persona means the client owns the prompt entirely.
     const system = toSystem(body.messages) || persona || undefined
+    // Tools travel through unchanged: a client that drives a game needs the
+    // tool calls back, and the Harness already speaks the same protocol.
+    const tools = toTools(body.tools)
     // The panel shows this trace, and a client that names a model the provider
     // cannot serve is the first thing to look at when a reply comes back empty.
     if (typeof route.record === 'function')
@@ -268,14 +338,18 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     if (!stream) {
       let answer = ''
       let usage
+      const calls = []
       try {
         for await (const chunk of runTurn(route, {
           provider: route.provider,
           system,
           messages,
+          ...(tools.length > 0 ? { tools } : {}),
         })) {
           if (chunk?.type === 'text-delta' && typeof chunk.text === 'string')
             answer += chunk.text
+          if (chunk?.type === 'block-end' && chunk.block?.type === 'tool-call')
+            calls.push(chunk.block)
           if (chunk?.type === 'usage')
             usage = toOpenAiUsage(chunk.usage)
         }
@@ -283,12 +357,20 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       catch (error) {
         return sendJson(res, 502, { error: { message: String(error?.message ?? error), type: 'upstream_error' } }, cors)
       }
+      const message = { role: 'assistant', content: calls.length > 0 ? null : answer }
+      if (calls.length > 0) {
+        message.tool_calls = calls.map((call, index) => ({
+          id: call.id ?? `call_${index}`,
+          type: 'function',
+          function: { name: call.name ?? '', arguments: call.arguments ?? '{}' },
+        }))
+      }
       return sendJson(res, 200, {
         id,
         object: 'chat.completion',
         created,
         model: route.model,
-        choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
+        choices: [{ index: 0, message, finish_reason: calls.length > 0 ? 'tool_calls' : 'stop' }],
         usage: usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
       }, cors)
     }
@@ -329,6 +411,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     })
 
     let usage
+    let toolCalls = false
+    const seenCalls = new Set()
     try {
       first()
       for await (const chunk of runTurn(route, {
@@ -336,15 +420,37 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         system,
         messages,
         signal: controller.signal,
+        ...(tools.length > 0 ? { tools } : {}),
       })) {
         if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
           chars += chunk.text.length
           delta(chunk.text)
         }
+        if (chunk?.type === 'tool-call-delta') {
+          const index = Number.isInteger(chunk.index) ? chunk.index : 0
+          const entry = { index, type: 'function', function: { arguments: String(chunk.argumentsDelta ?? '') } }
+          if (!seenCalls.has(index)) {
+            seenCalls.add(index)
+            entry.id = chunk.id
+            entry.function.name = chunk.name ?? ''
+          }
+          else if (typeof chunk.name === 'string' && chunk.name !== '') {
+            entry.function.name = chunk.name
+          }
+          frame({
+            id,
+            object: 'chat.completion.chunk',
+            created,
+            model: route.model,
+            choices: [{ index: 0, delta: { tool_calls: [entry] }, finish_reason: null }],
+          })
+        }
+        if (chunk?.type === 'finish' && chunk.reason?.kind === 'tool-calls')
+          toolCalls = true
         if (chunk?.type === 'usage')
           usage = toOpenAiUsage(chunk.usage)
       }
-      delta(undefined, 'stop')
+      delta(undefined, toolCalls ? 'tool_calls' : 'stop')
       if (body.stream_options?.include_usage === true && usage) {
         frame({
           id,
