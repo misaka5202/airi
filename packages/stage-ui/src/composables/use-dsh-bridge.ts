@@ -206,6 +206,8 @@ export interface DshBridgeStatus {
   baseUrl?: string
   model?: string
   label?: string
+  /** Whether a Factorio is reachable through the bridge. */
+  factorio?: boolean
 }
 
 let status: DshBridgeStatus = { connected: false }
@@ -280,6 +282,7 @@ export async function connectDshBridge(): Promise<DshBridgeStatus> {
       baseUrl: bridge.baseUrl,
       model: bridge.model,
       label: bridge.label,
+      factorio: bridge.factorio === true,
     })
     return status
   }

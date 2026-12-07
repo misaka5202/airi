@@ -33,6 +33,8 @@ export interface DshBridgeInfo {
   label?: string
   /** Model ids the bridge serves, used to reject a stale chat selection. */
   models?: string[]
+  /** Whether the bridge can reach a running Factorio. */
+  factorio?: boolean
 }
 
 interface BridgeHealth {
@@ -41,6 +43,7 @@ interface BridgeHealth {
   model?: string
   label?: string
   bridge?: string
+  factorio?: { enabled?: boolean, reachable?: boolean }
 }
 
 async function probeModels(baseUrl: string, signal: AbortSignal): Promise<string[] | undefined> {
@@ -81,6 +84,7 @@ async function probePort(port: number, signal: AbortSignal): Promise<DshBridgeIn
       model: typeof health.model === 'string' && health.model !== '' ? health.model : undefined,
       label: typeof health.label === 'string' && health.label !== '' ? health.label : undefined,
       models: await probeModels(resolved, signal),
+      factorio: health?.factorio?.reachable === true,
     }
   }
   catch {

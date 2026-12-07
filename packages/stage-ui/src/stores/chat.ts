@@ -42,6 +42,7 @@ import {
 } from '../libs/product-signals/headers'
 import { getSpeechBusContext, voiceGenerationEnded } from '../services/speech/bus'
 import { composeDrawCardPrompt, createDrawCardTool, DRAW_CARD_TOOL_NAME, drawCardContent } from '../tools/draw-card'
+import { composeFactorioPrompt, createFactorioTools } from '../tools/factorio'
 import { createJudgeRecipeTool, judgmentSkillText } from '../tools/judge-recipe'
 import { projectMcpCatalogHistory } from '../tools/mcp-catalog-projection'
 import { composeMemoryPrompt, createMemoryTools } from '../tools/memory'
@@ -51,6 +52,7 @@ import { createUseRecipeTool } from '../tools/use-recipe'
 import { createWakeWordTool } from '../tools/wake-words'
 import { useLLM } from './ai/chat-llm/llm'
 import { resolveLlmTools } from './ai/chat-llm/tool-resolver'
+import { getDshBridgeStatus } from '../composables/use-dsh-bridge'
 import { useLlmToolsStore } from './ai/chat-llm/tools'
 import { useLlmToolsetPromptsStore } from './ai/chat-llm/toolset-prompts'
 import { useAuthStore } from './auth'
@@ -297,6 +299,15 @@ export const useChatStore = defineStore('chat', () => {
   const recipes = useRecipesStore()
   const memory = useMemoryStore()
 
+  /**
+   * The bridge base URL when a Factorio is reachable through it, else empty.
+   * Tools appear only then, so a missing game leaves the tool list alone.
+   */
+  function factorioBridgeUrl() {
+    const status = getDshBridgeStatus()
+    return status.connected && status.factorio === true && status.baseUrl ? status.baseUrl : ''
+  }
+
   /** The persona of a session. A session without one uses the selected card. */
   function personaOf(sessionId: string) {
     const [characterId] = chatSession.characterMembersOf(sessionId)
@@ -313,6 +324,7 @@ export const useChatStore = defineStore('chat', () => {
     const identity = composeSystemPrompt(cardStore.getSystemPrompt(persona))
       + (memory.enabled ? composeMemoryPrompt(memory.indexFor(persona)) : '')
       + (drawsCards(sessionId) ? composeDrawCardPrompt() : '')
+      + (factorioBridgeUrl() !== '' ? composeFactorioPrompt() : '')
     const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
     const recipe = recipeId ? recipes.recipes.find(entry => entry.id === recipeId) : undefined
     return recipe ? identity + composeRecipeSpacePrompt(recipe) : identity
@@ -720,6 +732,8 @@ export const useChatStore = defineStore('chat', () => {
       // Cards show in the owner's own chat only. A scene, such as a Discord channel, gets text. A card names its icons
       // from a search, so the model never guesses an icon name.
       ...(drawsCards(sessionId) ? [...await createDrawCardTool(), ...await createSearchIconsTool()] : []),
+      // The game is optional: the tools exist only while the bridge reaches it.
+      ...(factorioBridgeUrl() !== '' ? await createFactorioTools(factorioBridgeUrl()) : []),
     ]
   }
 
