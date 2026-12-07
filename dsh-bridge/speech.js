@@ -17,8 +17,8 @@ const loadedWeights = new Set()
 /** How many syntheses may run at once. Two slots add GPU contention on this card. */
 const CONCURRENCY = 1
 
-/** Longest a single synthesis may hold the slot. */
-const TASK_TIMEOUT_MS = 150000
+/** Longest a single synthesis may hold the slot. The test suite shortens it. */
+const TASK_TIMEOUT_MS = Number(process.env.AIRI_BRIDGE_SPEECH_SLOT_MS ?? '') || 150000
 
 /** Recent syntheses with their latency, newest last. */
 const speechStats = []
@@ -43,12 +43,18 @@ function serial(task) {
       if (next)
         next()
     }
-    // A request whose client vanished must not hold the only slot forever.
-    const guard = new Promise((_, reject) => {
-      const timer = setTimeout(() => reject(Object.assign(new Error('speech slot timed out'), { status: 504 })), TASK_TIMEOUT_MS)
+    // A request whose client vanished must not hold the only slot forever. The
+    // timer is cleared when the task settles, because a leftover timer rejects a
+    // guard promise nobody listens to, and the host treats that unhandled
+    // rejection as a fatal load failure.
+    let timer
+    const guard = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('speech slot timed out'), { status: 504 })), TASK_TIMEOUT_MS)
       timer.unref?.()
     })
-    return Promise.race([Promise.resolve().then(task), guard])
+    guard.catch(() => {})
+    const work = Promise.resolve().then(task)
+    return Promise.race([work, guard]).finally(() => clearTimeout(timer))
       .then((value) => {
         done()
         return value
@@ -247,6 +253,14 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
           res.writeHead(error?.status ?? 502, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ error: error?.message ?? String(error), backend: backend().baseUrl }))
         }
+      }).catch((error) => {
+        // The slot watchdog rejects outside the block above. The host exits on an
+        // unhandled rejection, so the failure is answered and logged here.
+        if (!res.headersSent) {
+          res.writeHead(error?.status ?? 502, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: error?.message ?? String(error) }))
+        }
+        console.warn(`[airi-bridge] speech slot failed: ${error?.message ?? error}`)
       })
     },
   }

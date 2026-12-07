@@ -1,6 +1,6 @@
 {
   "name": "@airi-dsh/bridge",
-  "version": "0.5.26",
+  "version": "0.5.27",
   "description": "OpenAI-compatible bridge that serves the DeepSeek Harness model to an AIRI stage app, with no client-side model configuration.",
   "type": "module",
   "license": "MIT",
@@ -22,12 +22,13 @@
     "icon.svg",
     "README.md",
     "voices.js",
-    "speech.js"
+    "speech.js",
+    "scripts/speech-slot.test.mjs"
   ],
   "scripts": {
     "check": "node --check index.js && node --check openai.js && node --check client.js",
     "build:client": "node scripts/build-client.mjs",
-    "test": "node scripts/selftest.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/speech-slot.test.mjs",
     "prepack": "npm run check && npm test"
   },
   "keywords": [
