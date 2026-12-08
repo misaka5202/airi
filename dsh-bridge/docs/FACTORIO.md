@@ -45,3 +45,17 @@ and a client from the same install. See `airi-factorio/WINDOWS-INSTALL.md`.
 - An operation name must be a Lua identifier: `walk_to_entity`, not
   `walk-to-entity`. The bridge refuses anything else, so no tool can inject Lua.
 - `say` carries the text in a long bracket with the closing sequence defused.
+
+## Joining a game the user hosts
+
+The user starts Factorio and hosts. AIRI cannot inject into that window, so it
+runs a second instance that connects to the host:
+
+- `POST /panel/factorio/config` stores `{ exe, config, modDirectory, address }`.
+  The panel keeps these values because the paths are private.
+- `POST /panel/factorio/join` spawns `<exe> --config <config> --mod-directory <mods> --mp-connect <address>`.
+- `POST /panel/factorio/leave` kills that process tree.
+
+The host must accept the connection and open RCON, so start it with
+`--rcon-port 27016 --rcon-password <password>`. RCON is what carries the
+operations; the second instance is what gives AIRI a character of its own.

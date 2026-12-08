@@ -953,7 +953,7 @@ export function apply(ctx, rawConfig) {
   }
   const catalog = createCatalog({ readState: readSaved, writeState: writeSaved })
   const speech = createSpeech({ config, catalog })
-  const factorio = createFactorio({ config, log: message => console.warn(`[airi-bridge] ${message}`) })
+  const factorio = createFactorio({ config, log: message => console.warn(`[airi-bridge] ${message}`), store: { read: readSaved, write: writeSaved } })
 
   /**
    * The backend is a separate process on this machine. The panel stores the
@@ -1405,6 +1405,38 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, await factorio.say(body?.text))
   }))
 
+  mount(`${ROUTE_BASE}/panel/factorio/config`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    sendJson(res, 200, { ok: true, client: factorio.saveClientOptions(body ?? {}) })
+  }))
+
+  mount(`${ROUTE_BASE}/panel/factorio/join`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    sendJson(res, 200, await factorio.join(body ?? {}))
+  }))
+
+  mount(`${ROUTE_BASE}/panel/factorio/leave`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    sendJson(res, 200, await factorio.leave())
+  }))
+
   const aliases = new Map([
     ['/v1/models', `${ROUTE_BASE}/v1/models`],
     ['/v1/chat/completions', `${ROUTE_BASE}/v1/chat/completions`],
@@ -1421,6 +1453,9 @@ export function apply(ctx, rawConfig) {
     ['/panel/factorio/command', `${ROUTE_BASE}/panel/factorio/command`],
     ['/panel/factorio/ops', `${ROUTE_BASE}/panel/factorio/ops`],
     ['/panel/factorio/say', `${ROUTE_BASE}/panel/factorio/say`],
+    ['/panel/factorio/config', `${ROUTE_BASE}/panel/factorio/config`],
+    ['/panel/factorio/join', `${ROUTE_BASE}/panel/factorio/join`],
+    ['/panel/factorio/leave', `${ROUTE_BASE}/panel/factorio/leave`],
     ['/panel/voices', `${ROUTE_BASE}/panel/voices`],
     ['/panel/voice', `${ROUTE_BASE}/panel/voice`],
     ['/panel/tts', `${ROUTE_BASE}/panel/tts`],
