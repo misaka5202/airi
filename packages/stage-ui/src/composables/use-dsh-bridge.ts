@@ -111,6 +111,9 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/rephrase-enabled': 'false',
   'settings/hearing/end-judge-enabled': 'false',
   'settings/hearing/auto-send-delay': '1200',
+  // The speaker's words belong in the caption overlay, where the character's own
+  // speech already appears, so no floating card covers the stage.
+  'settings/hearing/presence-overlay': 'off',
   // Speech runs on a local GPT-SoVITS server that the bridge reaches, so the page
   // loads no weights and the browser needs no GPU adapter.
   'settings/speech/enabled': 'true',

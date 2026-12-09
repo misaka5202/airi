@@ -10,8 +10,10 @@
 </script>
 
 <script setup lang="ts">
+import type { CaptionChannelEvent } from '@proj-airi/stage-shared'
+
 import { LevelBars } from '@proj-airi/ui'
-import { useEventListener } from '@vueuse/core'
+import { useBroadcastChannel, useEventListener, useLocalStorage } from '@vueuse/core'
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -118,8 +120,30 @@ watch(view, (next, previous) => {
     sending.value = false
 })
 
-const shown = computed<VoicePresenceView>(() => view.value === 'hidden' && sending.value ? 'sent' : view.value)
+/**
+ * The chat window can hand capture state to the caption overlay, which draws the
+ * speaker's words where the character's speech already appears.
+ * `settings/hearing/presence-overlay` = `off` hides every voice presence view.
+ */
+const presenceOverlay = useLocalStorage('settings/hearing/presence-overlay', 'on')
+const shown = computed<VoicePresenceView>(() => {
+  if (presenceOverlay.value === 'off')
+    return 'hidden'
+  return view.value === 'hidden' && sending.value ? 'sent' : view.value
+})
 watch(shown, value => emit('shownChange', value), { flush: 'post' })
+
+// With the pill hidden, the caption overlay becomes the only feedback, so the
+// microphone state is posted there instead of a floating card.
+const { post: postCaption } = useBroadcastChannel<CaptionChannelEvent, CaptionChannelEvent>({ name: 'airi-caption-overlay' })
+watch([presenceOverlay, view], ([overlay, current]) => {
+  if (overlay !== 'off')
+    return
+  if (current === 'capsule')
+    postCaption({ type: 'caption-speaker', text: t('stage.chat.voice-draft.listening') })
+  else if (current === 'hidden')
+    postCaption({ type: 'caption-speaker', text: '' })
+}, { flush: 'post' })
 
 const characterName = computed(() => {
   const sessionId = liveInput.value?.sessionId
