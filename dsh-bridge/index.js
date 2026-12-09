@@ -26,6 +26,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
+import { note, timeline } from './timeline.js'
 import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, runTurn, streamStats } from './openai.js'
 import { createSessionService } from './session.js'
 import { analyzeSamples, createMedia } from './media.js'
@@ -1182,8 +1183,10 @@ export function apply(ctx, rawConfig) {
     const health = await asr.health()
     if (!health.enabled || health.reachable)
       return health
-    // The socket answers but the weights are not in yet: wait it out.
-    if (health.listening)
+    // The socket answered `ready: false`, so the weights are loading: wait it out.
+    // A probe that timed out must fall through instead, or a busy service turns
+    // every utterance into a twenty-second stall.
+    if (health.ready === false && health.listening)
       return waitForAsr(health, deadlineMs)
     if (asrStartJob !== null)
       return asrStartJob
@@ -1513,6 +1516,7 @@ export function apply(ctx, rawConfig) {
   /** Recent transcription attempts: the clip size, the wait, and the text. */
   const asrRecent = []
   const recordAsr = entry => {
+    note('asr', { bytes: entry.bytes, ms: entry.ms, text: entry.text?.slice(0, 40), error: entry.error })
     asrRecent.push({ at: new Date().toISOString(), ...entry })
     if (asrRecent.length > 12)
       asrRecent.shift()
@@ -2089,6 +2093,9 @@ export function apply(ctx, rawConfig) {
     const sessionPath = path.match(/^\/(?:airi-pet\/api\/)?v1\/session(?:\/([A-Za-z0-9_]+))?(?:\/(input|stream|interrupt))?$/)
     if (sessionPath)
       return handleSession(req, res, sessionPath[1], sessionPath[2] ?? '')
+    if (path === '/debug/timeline') {
+      return sendJson(res, 200, { ok: true, entries: timeline() })
+    }
     if (path === '/debug/services') {
       // Which host services this profile actually exposes, so a reuse attempt
       // starts from an answer instead of a guess.

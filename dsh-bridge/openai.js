@@ -8,6 +8,8 @@
  * to reason about.
  */
 
+import { note } from './timeline.js'
+
 const MAX_BODY_BYTES = 512 * 1024
 
 function readBody(req) {
@@ -293,6 +295,11 @@ let turnsWaiting = 0
 /** Stream outcomes, so a silent client can be told apart from a silent model. */
 export const streamStats = []
 
+/** Turn boundaries, so a stalled turn can be placed on a clock. */
+export function noteTurn(kind, detail) {
+  note(kind, detail)
+}
+
 /**
  * Waits for a free turn slot.
  *
@@ -472,6 +479,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       }
     }
     // A queued turn must not burn its idle budget while it waits.
+    note('turn-request', { model: route.model, waiting: turnsWaiting })
     const releaseSlot = await acquireTurnSlot(120_000)
     if (releaseSlot === null) {
       frame({ id, object: 'chat.completion.chunk', created, model: route.model, choices: [], error: { message: 'the bridge is busy, try again in a moment' } })
@@ -480,6 +488,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       return
     }
     armIdle()
+    note('turn-start', { model: route.model })
 
     // A turn that keeps emitting a token now and then never trips the idle
     // timer, and a kernel turn that never ends keeps its conversation locked:
@@ -555,6 +564,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       disarmIdle()
       clearTimeout(capTimer)
       releaseSlot()
+      note('turn-end', { model: route.model, chars, frames, aborted: controller.signal.aborted })
     }
   }
 }

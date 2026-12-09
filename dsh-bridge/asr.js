@@ -53,11 +53,15 @@ export function createAsr({ config, fetchImpl = fetch }) {
       const code = error?.cause?.code ?? error?.code ?? ''
       // A refused connection is the only state that justifies a spawn.
       const refused = String(code) === 'ECONNREFUSED' || /ECONNREFUSED/u.test(String(error?.message ?? ''))
+      // A timed-out probe says nothing about readiness: the service may be busy
+      // transcribing, and waiting twenty seconds for weights that are already
+      // loaded turns one slow clip into a frozen microphone.
       return {
         enabled: true,
-        listening: !refused,
-        ready: false,
+        listening: refused ? false : true,
+        ready: null,
         reachable: false,
+        reason: refused ? 'refused' : 'probe-timeout',
         baseUrl,
         error: error?.message ?? String(error),
       }
