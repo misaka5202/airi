@@ -78,6 +78,10 @@ const SHORTENED_DEFAULTS: Record<string, [string, string]> = {
   'settings/hearing/end-judge-enabled': ['true', 'false'],
 }
 
+/** Transcription provider that forwards to the local FunASR service through the bridge. */
+const DSH_ASR_PROVIDER_ID = 'dsh-asr'
+const DSH_ASR_MODEL_ID = 'funasr'
+
 /** Speech provider that forwards to the local GPT-SoVITS server through the bridge. */
 const DSH_SPEECH_PROVIDER_ID = 'dsh-speech'
 const DSH_SPEECH_MODEL_ID = 'gpt-sovits'
@@ -85,8 +89,8 @@ const DSH_SPEECH_BASE_URL = 'http://127.0.0.1:5199/airi-pet/api/v1/'
 
 const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
-  'settings/hearing/active-provider': 'sherpaw-transcription',
-  'settings/hearing/active-model': 'paraformer-zh-en',
+  'settings/hearing/active-provider': DSH_ASR_PROVIDER_ID,
+  'settings/hearing/active-model': DSH_ASR_MODEL_ID,
   // Continuous listening answers without a button press, so a transcript must
   // reach the chat on its own.
   'settings/hearing/input-mode': 'always-on',
@@ -95,7 +99,7 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   // transcript goes to the model as it was transcribed.
   'settings/hearing/rephrase-enabled': 'false',
   'settings/hearing/end-judge-enabled': 'false',
-  'settings/hearing/auto-send-delay': '400',
+  'settings/hearing/auto-send-delay': '1200',
   // Speech runs on a local GPT-SoVITS server that the bridge reaches, so the page
   // loads no weights and the browser needs no GPU adapter.
   'settings/speech/enabled': 'true',
@@ -113,6 +117,7 @@ const AUDIO_DEFAULTS: Record<string, string> = {
  */
 const AUDIO_PROVIDER_ROWS: Record<string, { config: Record<string, unknown> }> = {
   [DSH_SPEECH_PROVIDER_ID]: { config: { baseUrl: DSH_SPEECH_BASE_URL, model: DSH_SPEECH_MODEL_ID, voice: 'default' } },
+  [DSH_ASR_PROVIDER_ID]: { config: { baseUrl: DSH_SPEECH_BASE_URL, model: DSH_ASR_MODEL_ID } },
   'sherpaw-transcription': { config: { model: 'paraformer-zh-en', modelLanguageFilter: 'zh', baseUrl: '' } },
 }
 
@@ -174,6 +179,18 @@ export function useDefaultTranscriber() {
       rows[id] = { ...current, id, definitionId: id, config: { ...current?.config, ...row.config }, status: 'configured', configuredBy: 'user' }
       changed = true
     }
+    // Streaming recognition emits a partial every few hundred milliseconds, and
+    // every partial that reaches the chat opens its own turn. The bridge answers a
+    // whole utterance instead, so a stored streaming choice is replaced once.
+    for (const [key, value] of Object.entries({
+      'settings/hearing/active-provider': DSH_ASR_PROVIDER_ID,
+      'settings/hearing/active-model': DSH_ASR_MODEL_ID,
+    })) {
+      const stored = storage.getItem(key)
+      if (stored === 'sherpaw-transcription' || stored === 'paraformer-zh-en')
+        storage.setItem(key, value)
+    }
+
     // The on-device engine is gone, so a record naming it has no provider to answer.
     if ('kokoro-local' in rows) {
       delete rows['kokoro-local']
@@ -186,7 +203,7 @@ export function useDefaultTranscriber() {
 
     const added = JSON.parse(storage.getItem(ADDED_PROVIDERS_KEY) || '{}') as Record<string, boolean>
     let addedChanged = false
-    for (const id of [DSH_SPEECH_PROVIDER_ID, 'sherpaw-transcription']) {
+    for (const id of [DSH_SPEECH_PROVIDER_ID, DSH_ASR_PROVIDER_ID, 'sherpaw-transcription']) {
       if (!added[id]) {
         added[id] = true
         addedChanged = true
