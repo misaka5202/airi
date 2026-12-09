@@ -1154,6 +1154,25 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /** Start the ASR service once, and report the health it reaches. */
+  const ensureAsr = async (deadlineMs) => {
+    const health = await asr.health()
+    if (!health.enabled || health.reachable)
+      return health
+    const command = String(config.asr.startCommand ?? '').trim()
+    if (command === '')
+      return health
+    const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
+    child.unref()
+    const deadline = Date.now() + deadlineMs
+    for (;;) {
+      const next = await asr.health()
+      if (next.reachable || Date.now() >= deadline)
+        return next
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+
   const uiState = () => ({
     ok: true,
     version: PACKAGE_VERSION,
@@ -1491,6 +1510,11 @@ export function apply(ctx, rawConfig) {
     if (bytes.length === 0)
       return sendJson(res, 400, { ok: false, error: 'empty-audio' })
     try {
+      // A cold service starts once and answers a few seconds later; the route
+      // gives it a short window instead of failing the first utterance.
+      const ready = await ensureAsr(20000)
+      if (!ready.reachable)
+        return sendJson(res, 503, { ok: false, error: 'asr-unreachable', baseUrl: ready.baseUrl })
       const result = await asr.transcribe(bytes, { filename })
       return sendJson(res, 200, { text: result.text, ms: result.ms })
     }
