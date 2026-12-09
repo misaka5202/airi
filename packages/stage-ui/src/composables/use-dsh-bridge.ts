@@ -72,6 +72,16 @@ async function ensureDefaultWakeWord() {
 const INVALID_TRANSCRIBER_MODEL = 'sherpaw'
 
 /** Earlier defaults whose stored value is replaced by a faster one. */
+/**
+ * A stored value that an earlier default wrote, replaced once.
+ *
+ * `always-on` keeps the microphone open and waits for a stream, and the bridge
+ * provider answers a finished utterance only. Holding the key gives that end.
+ */
+const MIGRATED_DEFAULTS: Record<string, [string, string]> = {
+  'settings/hearing/input-mode': ['always-on', 'push-to-talk'],
+}
+
 const SHORTENED_DEFAULTS: Record<string, [string, string]> = {
   'settings/hearing/auto-send-delay': ['2000', '400'],
   'settings/hearing/rephrase-enabled': ['true', 'false'],
@@ -91,9 +101,10 @@ const AUDIO_DEFAULTS: Record<string, string> = {
   'settings/hearing/enabled': 'true',
   'settings/hearing/active-provider': DSH_ASR_PROVIDER_ID,
   'settings/hearing/active-model': DSH_ASR_MODEL_ID,
-  // Continuous listening answers without a button press, so a transcript must
-  // reach the chat on its own.
-  'settings/hearing/input-mode': 'always-on',
+  // The bridge transcribes a whole utterance, so an input needs a definite end.
+  // Continuous mode waits for a stream that a one-shot transcript never sends,
+  // and the window stops answering. Holding the key gives the recording its end.
+  'settings/hearing/input-mode': 'push-to-talk',
   'settings/hearing/auto-send-enabled': 'true',
   // Every extra model round trip adds seconds before AIRI starts talking, so a
   // transcript goes to the model as it was transcribed.
@@ -149,6 +160,10 @@ export function useDefaultTranscriber() {
     for (const [key, value] of Object.entries(AUDIO_DEFAULTS)) {
       if (storage.getItem(key) === INVALID_TRANSCRIBER_MODEL)
         storage.setItem(key, value)
+    }
+    for (const [key, value] of Object.entries(MIGRATED_DEFAULTS)) {
+      if (storage.getItem(key) === value[0])
+        storage.setItem(key, value[1])
     }
     // A 2000 ms wait after the last word delays every voice turn, so an earlier
     // default is shortened in place.
