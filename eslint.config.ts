@@ -83,6 +83,7 @@ export default defineConfig({
     '**/.astro/**',
     'docs/superpowers/**',
     '.agents/**',
+    'dsh-bridge/**', // Plain Node package with its own syntax and test pass.
     '.github/**',
     '.jj/**',
     'CLAUDE.md', // Skip the symbolic link

@@ -8,7 +8,8 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const REQUEST_TIMEOUT_MS = 15000
 
@@ -32,6 +33,49 @@ function luaValue(value) {
 /** `[==[ text ]==]` with the closing sequence defused. */
 function luaLongString(text) {
   return `[==[${String(text).replaceAll(']==]', ']=]=]')}]==]`
+}
+
+/** A window can appear late, so the hider keeps watching for several minutes. */
+function hideWindow(pid) {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return
+  // PowerShell parses a multi line `-Command` argument badly: a here string
+  // does not survive the trip, Add-Type then throws and the hider exits
+  // before it hides anything. Ship the script as a file instead.
+  const script = [
+    "$code = @'",
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'public class Hider {',
+    '  delegate bool EnumProc(IntPtr h, IntPtr l);',
+    '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);',
+    '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);',
+    '  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);',
+    '  public static int Hide(uint pid) {',
+    '    int hidden = 0;',
+    '    EnumWindows((h, l) => { uint owner; GetWindowThreadProcessId(h, out owner);',
+    '      if (owner == pid && IsWindowVisible(h) && ShowWindow(h, 0)) hidden++; return true; }, IntPtr.Zero);',
+    '    return hidden;',
+    '  }',
+    '}',
+    "'@",
+    'Add-Type -TypeDefinition $code',
+    'for ($i = 0; $i -lt 7200; $i++) {',
+    `  $n = [Hider]::Hide(${pid})`,
+    '  Start-Sleep -Milliseconds 500',
+    '}',
+  ].join(String.fromCharCode(10))
+  const dir = process.env.TEMP || process.env.TMP || '.'
+  const path = join(dir, `airi-hide-${pid}.ps1`)
+  try {
+    writeFileSync(path, script, 'utf8')
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path], { detached: true, stdio: 'ignore', windowsHide: true })
+    child.unref()
+  }
+  catch (error) {
+    log(`cannot hide the client window: ${error?.message ?? String(error)}`)
+  }
 }
 
 /** A `/c` reply carries the command echo, so the value is the last real line. */
@@ -172,13 +216,35 @@ export function createFactorio({ config, log, store }) {
     return { pid: Number(saved.pid ?? 0) || 0, address: String(saved.address ?? '') }
   }
 
+  /**
+   * Reinstalling the bundle drops the saved panel options, and a join that then
+   * answers "set the client executable" is a dead end for a user who already
+   * did it once. Fall back to the environment and to the usual Factorio
+   * locations before reporting the option missing.
+   */
+  function clientDefaults() {
+    const appData = process.env.APPDATA ?? ''
+    return {
+      exe: process.env.FACTORIO_EXE ?? 'D:/Games/Factorio/bin/x64/factorio.exe',
+      config: process.env.FACTORIO_CONFIG ?? (appData === '' ? '' : join(appData, 'Factorio', 'config', 'config.ini')),
+      modDirectory: process.env.FACTORIO_MODS ?? (appData === '' ? '' : join(appData, 'Factorio', 'mods')),
+    }
+  }
+
   /** The panel keeps the executable here, so no private path lives in the repo. */
   function clientOptions() {
     const saved = typeof store?.read === 'function' ? (store.read().factorioClientOptions ?? {}) : {}
+    const fallback = clientDefaults()
+    const pick = (value, other, derived) => {
+      const chosen = String(value ?? other ?? '').trim()
+      if (chosen !== '')
+        return chosen
+      return derived !== undefined && existsSync(derived) ? derived : ''
+    }
     return {
-      exe: String(saved.exe ?? client.exe ?? '').trim(),
-      config: String(saved.config ?? client.config ?? '').trim(),
-      modDirectory: String(saved.modDirectory ?? client.modDirectory ?? '').trim(),
+      exe: pick(saved.exe, client.exe, fallback.exe),
+      config: pick(saved.config, client.config, fallback.config),
+      modDirectory: pick(saved.modDirectory, client.modDirectory, fallback.modDirectory),
       address: String(saved.address ?? client.address ?? '127.0.0.1:34197').trim(),
     }
   }
@@ -190,6 +256,7 @@ export function createFactorio({ config, log, store }) {
       config: String(merged.config ?? '').trim(),
       modDirectory: String(merged.modDirectory ?? '').trim(),
       address: String(merged.address ?? '127.0.0.1:34197').trim(),
+      hidden: merged.hidden !== false,
     }
     if (typeof store?.write === 'function')
       store.write({ factorioClientOptions: next })
@@ -240,11 +307,16 @@ export function createFactorio({ config, log, store }) {
       args.push('--config', configFile)
     if (modDirectory !== '')
       args.push('--mod-directory', modDirectory)
+    // A client she never looks at does not need audio, big textures, or a
+    // large framebuffer; the flags roughly halve its resident memory.
+    args.push('--disable-audio', '--max-texture-size', '2048', '--video-memory-usage', 'low', '--low-vram', '--window-size', '320x180')
     args.push('--mp-connect', address)
 
     try {
       const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false })
       child.unref()
+      if (options.hidden !== false)
+        hideWindow(child.pid ?? 0)
       saveClientState({ pid: child.pid ?? 0, address })
       log(`joining the game at ${address} as pid ${child.pid}`)
       return { ok: true, joined: true, pid: child.pid ?? 0, address }
