@@ -143,6 +143,7 @@ export function createSessionTools({ factorio, media, log }) {
     },
     audio: () => lastAudio,
     memoryFile: MEMORY_FILE,
+    writeMemory,
     log,
   }
 }

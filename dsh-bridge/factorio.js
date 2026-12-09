@@ -120,7 +120,14 @@ export function createFactorio({ config, log, store }) {
     }
     catch (error) {
       log?.(`[factorio] command failed: ${error?.message ?? error}`)
-      return { ok: false, error: `${error?.name === 'TimeoutError' ? 'the game did not answer in time' : error?.message ?? error}` }
+      const detail = String(error?.message ?? error)
+      // A closed socket and an idle bridge look the same to a caller, and the
+      // raw winsock text tells it nothing about what to do next.
+      const disconnected = /forcibly closed|ECONNREFUSED|fetch failed|socket hang up|ECONNRESET/iu.test(detail)
+      const message = disconnected
+        ? 'the Factorio bridge is not connected: start the game, then restart factorio-rcon-api'
+        : error?.name === 'TimeoutError' ? 'the game did not answer in time' : detail
+      return { ok: false, error: message }
     }
   }
 

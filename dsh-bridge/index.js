@@ -57,6 +57,28 @@ const PACKAGE_VERSION = (() => {
     return '0.0.0'
   }
 })()
+/**
+ * Re-reads the manifest.
+ *
+ * Replacing files in node_modules does not reload a mounted plugin, so the
+ * loaded string can lag the disk by several versions. Reporting both makes the
+ * stale case visible instead of silent.
+ */
+function versionOnDisk() {
+  try {
+    return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? '0.0.0'
+  }
+  catch {
+    return '0.0.0'
+  }
+}
+
+/** Null when the loaded code matches the manifest, otherwise both versions. */
+function versionDrift() {
+  const disk = versionOnDisk()
+  return disk === PACKAGE_VERSION ? null : { loaded: PACKAGE_VERSION, disk }
+}
+
 const MAX_BODY_BYTES = 256 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
@@ -737,12 +759,58 @@ export function apply(ctx, rawConfig) {
 
   /** @type {Array<{ path: string, handler: (req: any, res: any) => any }>} */
   const routes = []
+  /** Route failures, so a swallowed handler error is still visible. */
+  const routeFailures = []
+  const recordRouteFailure = (req, res, error) => {
+    const detail = { at: new Date().toISOString(), path: req.url, method: req.method, error: String(error?.message ?? error), stack: String(error?.stack ?? '').slice(0, 800) }
+    routeFailures.push(detail)
+    if (routeFailures.length > 20)
+      routeFailures.shift()
+    console.warn(`[airi-bridge] route failed: ${detail.error}`)
+    try {
+      sendJson(res, 500, { ok: false, error: detail.error })
+    }
+    catch {}
+  }
+
+  /**
+   * A page on another origin must not reach the control plane.
+   *
+   * The loopback allow-list exists so the stage app can call the model surface;
+   * it also made every local page able to spawn Electron or run a game command.
+   * The browser states the relationship itself, so only that header decides.
+   */
+  const foreignControlCall = (req, path) => {
+    if (!String(path).includes('/panel/'))
+      return false
+    if (req.method === 'GET' || req.method === 'OPTIONS')
+      return false
+    const site = req.headers?.['sec-fetch-site']
+    return typeof site === 'string' && site !== 'same-origin' && site !== 'none'
+  }
+
   const mount = (path, handler) => {
-    routes.push({ path, handler })
+    const guarded = (req, res) => {
+      if (foreignControlCall(req, path)) {
+        sendJson(res, 403, { ok: false, error: 'a cross-origin page cannot use the control plane' })
+        return undefined
+      }
+      try {
+        const outcome = handler(req, res)
+        if (outcome && typeof outcome.catch === 'function')
+          outcome.catch(error => recordRouteFailure(req, res, error))
+        return outcome
+      }
+      catch (error) {
+        recordRouteFailure(req, res, error)
+        return undefined
+      }
+    }
+    routes.push({ path, handler: guarded })
     if (!webServer?.register)
       return
     try {
-      ctx.effect(() => webServer.register({ kind: 'exact', path, handler }), `airi-bridge: ${path}`)
+      ctx.effect(() => webServer.register({ kind: 'exact', path, handler: guarded }), `airi-bridge: ${path}`)
     }
     catch (error) {
       console.warn(`[airi-bridge] cannot mount ${path} on the Harness web server: ${error?.message ?? error}`)
@@ -1218,6 +1286,7 @@ export function apply(ctx, rawConfig) {
   const uiState = () => ({
     ok: true,
     version: PACKAGE_VERSION,
+    ...(versionDrift() === null ? {} : { versionDrift: versionDrift() }),
     model: saved.model,
     providers: modelChoices().providers,
     models: modelChoices().choices,
@@ -1323,6 +1392,9 @@ export function apply(ctx, rawConfig) {
     sendJson(res, 200, uiState())
   })
 
+  /** The catalogue scans disk and a remote index, so a page render must not pay for it. */
+  const voicesCache = new Map()
+  const VOICES_TTL_MS = 60_000
   mount(`${ROUTE_BASE}/panel/voices`, async (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1336,7 +1408,14 @@ export function apply(ctx, rawConfig) {
     const source = query.get('source') ?? 'all'
     if (source !== 'all' && source !== 'local' && source !== 'huggingface')
       return sendJson(res, 400, { ok: false, error: 'unknown-source' })
-    const items = await catalog.list({ q: query.get('q') ?? '', source })
+    const q = query.get('q') ?? ''
+    const key = `${source}|${q}`
+    const now = Date.now()
+    const hit = voicesCache.get(key)
+    if (hit && now - hit.at < VOICES_TTL_MS)
+      return sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, source, items: hit.items, cached: true })
+    const items = await catalog.list({ q, source })
+    voicesCache.set(key, { at: now, items })
     sendJson(res, 200, { ok: true, current: catalog.current()?.id ?? null, source, items })
   })
 
@@ -1919,9 +1998,20 @@ export function apply(ctx, rawConfig) {
 
     if (path === '/v1/memory/profile' || path === `${ROUTE_BASE}/v1/memory/profile`) {
       const cors = corsHeaders(req, config.allowedOrigins)
+      const file = sessionTools.memoryFile
+      if (req.method === 'POST') {
+        // The `remember` tool writes the same file. A route makes it reachable
+        // from the panel, so a fact can be corrected without a chat turn.
+        const body = await readBody(req).catch(() => ({}))
+        const text = typeof body?.text === 'string' ? body.text.trim() : ''
+        if (text === '')
+          return sendJson(res, 400, { ok: false, error: 'body-needs-text' }, cors)
+        const written = sessionTools.writeMemory(text)
+        const stored = existsSync(file) ? readFileSync(file, 'utf8') : ''
+        return sendJson(res, 200, { ok: true, written, file, text: stored }, cors)
+      }
       if (req.method !== 'GET')
         return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
-      const file = sessionTools.memoryFile
       const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
       return sendJson(res, 200, { ok: true, file, text }, cors)
     }
@@ -2158,6 +2248,9 @@ export function apply(ctx, rawConfig) {
       return sendJson(res, 200, { failures: recentFailures })
     }
 
+    if (path === '/debug/failures') {
+      return sendJson(res, 200, { ok: true, failures: recentFailures, routes: routeFailures })
+    }
     if (path === '/debug/requests') {
       return sendJson(res, 200, { requests: recentRequests, chats: chatTrace, streams: streamStats })
     }
@@ -2165,8 +2258,9 @@ export function apply(ctx, rawConfig) {
     if (recentRequests.length > 40)
       recentRequests.splice(0, recentRequests.length - 40)
 
-    if (path === '/' || path === '/health') {
+    if (path === '/' || path === '/health' || path === `${ROUTE_BASE}/health`) {
       const model = modelSummary(resolveHarness(), saved.model)
+      const drift = versionDrift()
       const origin = req.headers?.origin
       const headers = origin && (config.allowedOrigins.includes(origin) || isLoopbackOrigin(origin))
         ? {
@@ -2189,6 +2283,8 @@ export function apply(ctx, rawConfig) {
       return sendJson(res, 200, {
         ok: true,
         bridge: `http://${config.host}:${boundPort}/v1/`,
+        version: PACKAGE_VERSION,
+        ...(drift === null ? {} : { versionDrift: drift }),
         ...model,
         factorio: factorioHealth,
       }, headers)

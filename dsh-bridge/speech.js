@@ -143,8 +143,15 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     if (!enabled)
       return { enabled: false, reachable: false, baseUrl, voice: catalog.current()?.id ?? null }
     try {
-      const response = await fetchImpl(`${baseUrl}/`, { signal: AbortSignal.timeout(3000) })
-      return { enabled: true, reachable: response.ok || response.status < 500, baseUrl, status: response.status, voice: catalog.current()?.id ?? null }
+      // GPT-SoVITS answers 404 on `/`, which reads as a broken bridge in the
+      // panel. `/docs` exists on its FastAPI server, so probe that first.
+      let response = await fetchImpl(`${baseUrl}/docs`, { signal: AbortSignal.timeout(3000) })
+      let probe = '/docs'
+      if (response.status === 404) {
+        response = await fetchImpl(`${baseUrl}/`, { signal: AbortSignal.timeout(3000) })
+        probe = '/'
+      }
+      return { enabled: true, reachable: response.ok || response.status < 500, baseUrl, status: response.status, probe, voice: catalog.current()?.id ?? null }
     }
     catch (error) {
       return { enabled: true, reachable: false, baseUrl, error: error?.message ?? String(error), voice: catalog.current()?.id ?? null }
