@@ -35,10 +35,32 @@ export function createAsr({ config, fetchImpl = fetch }) {
     try {
       const response = await fetchImpl(`${baseUrl}/health`, { signal: AbortSignal.timeout(3000) })
       const body = await response.json().catch(() => ({}))
-      return { enabled: true, reachable: response.ok, baseUrl, status: response.status, model: body?.model ?? null, device: body?.device ?? null }
+      // `ready: false` means the service is up and loading weights: a second
+      // copy would fight it for the GPU, so the caller must wait, not spawn.
+      return {
+        enabled: true,
+        listening: true,
+        ready: body?.ready !== false,
+        reachable: response.ok,
+        baseUrl,
+        status: response.status,
+        model: body?.model ?? null,
+        device: body?.device ?? null,
+        error: body?.error ?? null,
+      }
     }
     catch (error) {
-      return { enabled: true, reachable: false, baseUrl, error: error?.message ?? String(error) }
+      const code = error?.cause?.code ?? error?.code ?? ''
+      // A refused connection is the only state that justifies a spawn.
+      const refused = String(code) === 'ECONNREFUSED' || /ECONNREFUSED/u.test(String(error?.message ?? ''))
+      return {
+        enabled: true,
+        listening: !refused,
+        ready: false,
+        reachable: false,
+        baseUrl,
+        error: error?.message ?? String(error),
+      }
     }
   }
 

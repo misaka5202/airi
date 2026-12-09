@@ -1154,22 +1154,61 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  /** Start the ASR service once, and report the health it reaches. */
+  /**
+   * Start the ASR service at most once, and never while it is still booting.
+   *
+   * Every spawn loads 881 MB of weights onto the GPU. Two at once exhaust the
+   * card and the whole desktop stops answering, so a second caller waits for
+   * the first attempt instead of starting its own.
+   */
+  let asrStartJob = null
+  let asrStartAt = 0
+  const ASR_START_COOLDOWN_MS = 60000
+
+  const waitForAsr = async (first, deadlineMs) => {
+    const deadline = Date.now() + deadlineMs
+    let health = first
+    for (;;) {
+      if (health.reachable || Date.now() >= deadline)
+        return health
+      await new Promise(resolve => setTimeout(resolve, 700))
+      health = await asr.health()
+      if (!health.enabled)
+        return health
+    }
+  }
+
   const ensureAsr = async (deadlineMs) => {
     const health = await asr.health()
     if (!health.enabled || health.reachable)
       return health
+    // The socket answers but the weights are not in yet: wait it out.
+    if (health.listening)
+      return waitForAsr(health, deadlineMs)
+    if (asrStartJob !== null)
+      return asrStartJob
     const command = String(config.asr.startCommand ?? '').trim()
     if (command === '')
       return health
-    const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
-    child.unref()
-    const deadline = Date.now() + deadlineMs
-    for (;;) {
-      const next = await asr.health()
-      if (next.reachable || Date.now() >= deadline)
-        return next
-      await new Promise(resolve => setTimeout(resolve, 1000))
+    if (Date.now() - asrStartAt < ASR_START_COOLDOWN_MS)
+      return health
+    asrStartAt = Date.now()
+    asrStartJob = (async () => {
+      try {
+        const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
+        child.unref()
+      }
+      catch (error) {
+        log(`[airi-bridge] cannot start the ASR service: ${error?.message ?? error}`)
+        return health
+      }
+      return waitForAsr(health, deadlineMs)
+    })()
+    try {
+      return await asrStartJob
+    }
+    finally {
+      asrStartJob = null
     }
   }
 
