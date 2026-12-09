@@ -1700,6 +1700,44 @@ export function apply(ctx, rawConfig) {
       return sendJson(res, 200, { model: body?.model ?? 'dsh-ocr', created_at: new Date().toISOString(), message: { role: 'assistant', content }, done: true }, cors)
     }
 
+    // Model discovery for the OCR endpoint. AIRI validates a vision provider by
+    // listing its models first, so this route has to answer before any read runs.
+    if (path === '/ocr/v1/models' || path === `${ROUTE_BASE}/ocr/v1/models`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      return sendJson(res, 200, {
+        object: 'list',
+        data: [{ id: 'dsh-ocr', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'dsh-bridge' }],
+      }, cors)
+    }
+
+    // Ollama clients probe the native routes, so answer them with the same model.
+    if (path === '/api/tags' || path === `${ROUTE_BASE}/api/tags`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      return sendJson(res, 200, {
+        models: [{ name: 'dsh-ocr', model: 'dsh-ocr', modified_at: new Date().toISOString(), size: 0, digest: 'dsh-ocr', details: { family: 'ocr', parameter_size: '0', quantization_level: 'none' } }],
+      }, cors)
+    }
+
+    if (path === '/api/version' || path === `${ROUTE_BASE}/api/version`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      return sendJson(res, 200, { version: '0.0.0-dsh-ocr' }, cors)
+    }
+
     // The same OCR behind the chat-completions shape, so any OpenAI-compatible
     // vision provider can point at this bridge and read text off the screen.
     if (path === '/ocr/v1/chat/completions' || path === `${ROUTE_BASE}/ocr/v1/chat/completions`) {
