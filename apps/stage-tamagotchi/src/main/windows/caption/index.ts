@@ -468,6 +468,10 @@ export function setupCaptionWindowManager(params: {
     }
   }
 
+  // The subtitle surface belongs to the product, so it opens with the app
+  // instead of waiting for the tray toggle.
+  void reusable.getWindow().catch(() => {})
+
   return {
     getWindow,
     setFollowWindow,

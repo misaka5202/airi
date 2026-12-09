@@ -665,6 +665,14 @@ useModelSettingsRuntimeOwner({
 const voice = useVoiceStore()
 onScopeDispose(voice.connectTools(() => artistryToolReferences))
 const openInlay = useElectronEventaInvoke(electronOpenInlay)
+
+// NOTICE:
+// The voice inlay is disabled so speech is presented as captions only.
+// Root cause: the capsule and the caption overlay both render the same transcript, and
+// dismissing the capsule needs Escape, which pulls focus away from whatever app the user is in.
+// Context: caption overlay lives in windows/caption; the caption channel carries both sides.
+// Removal condition: when the inlay can show captions click-through without taking focus.
+const voiceInlayEnabled = false
 useVoiceListening()
 usePushToTalkShortcut()
 // The inlay stays shown from startup and draws a capsule when any capture starts.
@@ -672,7 +680,7 @@ usePushToTalkShortcut()
 watch(
   () => voice.state?.phase === 'capturing',
   (capturing) => {
-    if (capturing)
+    if (capturing && voiceInlayEnabled)
       void openInlay()
   },
 )
@@ -684,7 +692,7 @@ watch(() => voice.error, (error) => {
 watch(
   () => voice.drafts.filter(draft => !draft.sending).map(draft => `${draft.id}:${draft.rawText}`).join('\0'),
   (speechDrafts) => {
-    if (speechDrafts)
+    if (speechDrafts && voiceInlayEnabled)
       void openInlay()
   },
 )
