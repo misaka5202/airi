@@ -278,8 +278,53 @@ export async function* runTurn(route, options) {
     yield chunk
 }
 
+/**
+ * Turns the bridge runs at once.
+ *
+ * Every turn calls the Harness kernel, and the kernel shares one provider budget.
+ * Five messages that arrive together each start their own turn, the provider
+ * starves all five, and the desktop that hosts the kernel stops answering. One
+ * slot keeps the queue visible instead of the freeze.
+ */
+const TURN_SLOTS = 1
+let turnChain = Promise.resolve()
+let turnsWaiting = 0
+
 /** Stream outcomes, so a silent client can be told apart from a silent model. */
 export const streamStats = []
+
+/**
+ * Waits for a free turn slot.
+ *
+ * @returns a release function, or null when the queue is longer than the caller can wait.
+ */
+async function acquireTurnSlot(maxWaitMs) {
+  if (turnsWaiting >= 24)
+    return null
+  turnsWaiting += 1
+  const previous = turnChain
+  let release
+  turnChain = new Promise((resolve) => {
+    release = resolve
+  })
+  const queuedAt = Date.now()
+  await previous
+  const waited = Date.now() - queuedAt
+  if (waited > maxWaitMs) {
+    release()
+    turnsWaiting -= 1
+    return null
+  }
+  return () => {
+    turnsWaiting -= 1
+    release()
+  }
+}
+
+/** How many turns are waiting for the slot, for the panel. */
+export function queueDepth() {
+  return turnsWaiting
+}
 
 function recordStream(entry) {
   streamStats.push(entry)
@@ -417,7 +462,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     const armIdle = () => {
       if (idleTimer)
         clearTimeout(idleTimer)
-      idleTimer = setTimeout(() => controller.abort(), 60_000)
+      idleTimer = setTimeout(() => controller.abort(), 15_000)
       idleTimer.unref?.()
     }
     const disarmIdle = () => {
@@ -426,7 +471,22 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         idleTimer = null
       }
     }
+    // A queued turn must not burn its idle budget while it waits.
+    const releaseSlot = await acquireTurnSlot(120_000)
+    if (releaseSlot === null) {
+      frame({ id, object: 'chat.completion.chunk', created, model: route.model, choices: [], error: { message: 'the bridge is busy, try again in a moment' } })
+      res.write('data: [DONE]\n\n')
+      res.end()
+      return
+    }
     armIdle()
+
+    // A turn that keeps emitting a token now and then never trips the idle
+    // timer, and a kernel turn that never ends keeps its conversation locked:
+    // every later attempt to open that conversation waits behind it. The cap
+    // ends it, so the lock is always released.
+    const capTimer = setTimeout(() => controller.abort(), 25_000)
+    capTimer.unref?.()
 
     let usage
     let toolCalls = false
@@ -493,6 +553,8 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
     }
     finally {
       disarmIdle()
+      clearTimeout(capTimer)
+      releaseSlot()
     }
   }
 }

@@ -1510,6 +1510,14 @@ export function apply(ctx, rawConfig) {
     return sendJson(res, 200, { query: result.query, results: result.results })
   }))
 
+  /** Recent transcription attempts: the clip size, the wait, and the text. */
+  const asrRecent = []
+  const recordAsr = entry => {
+    asrRecent.push({ at: new Date().toISOString(), ...entry })
+    if (asrRecent.length > 12)
+      asrRecent.shift()
+  }
+
   mount(`${ROUTE_BASE}/v1/audio/transcriptions`, withCors(async (req, res) => {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1548,16 +1556,21 @@ export function apply(ctx, rawConfig) {
     }
     if (bytes.length === 0)
       return sendJson(res, 400, { ok: false, error: 'empty-audio' })
+    const startedAt = Date.now()
     try {
       // A cold service starts once and answers a few seconds later; the route
       // gives it a short window instead of failing the first utterance.
       const ready = await ensureAsr(20000)
-      if (!ready.reachable)
+      if (!ready.reachable) {
+        recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, error: 'asr-unreachable' })
         return sendJson(res, 503, { ok: false, error: 'asr-unreachable', baseUrl: ready.baseUrl })
+      }
       const result = await asr.transcribe(bytes, { filename })
+      recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, text: result.text })
       return sendJson(res, 200, { text: result.text, ms: result.ms })
     }
     catch (error) {
+      recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, error: error?.message ?? String(error) })
       return sendJson(res, error?.status ?? 500, { ok: false, error: error?.message ?? String(error) })
     }
   }))
@@ -1565,7 +1578,7 @@ export function apply(ctx, rawConfig) {
   mount(`${ROUTE_BASE}/panel/asr`, async (req, res) => {
     if (req.method === 'GET') {
       const health = await asr.health()
-      return sendJson(res, 200, { ok: true, config: config.asr, health, command: config.asr.startCommand ?? '' })
+      return sendJson(res, 200, { ok: true, config: config.asr, health, recent: asrRecent, command: config.asr.startCommand ?? '' })
     }
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
