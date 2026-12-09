@@ -28,6 +28,20 @@ export interface SherpawStreamResult extends Omit<StreamTranscriptionResult, 'fu
  */
 export function createProvider(config: { model: SherpawModelId }, host: SherpawTranscriptionHost) {
   const active = new Set<SherpawSpeechTransport>()
+  // A Worker that outlives one utterance keeps the ONNX module and the model in
+  // memory. Rebuilding them per utterance costs seconds before the first word.
+  const providers = new Map<string, ReturnType<typeof createSherpawProvider>>()
+
+  function providerFor(key: string, files: { source: string }, workerURL: string) {
+    const cached = providers.get(key)
+    if (cached)
+      return cached
+    const created = createSherpawProvider(files.source === 'remote'
+      ? { workerURL, fetch: host.fetchModel }
+      : { workerURL })
+    providers.set(key, created)
+    return created
+  }
 
   function startSherpaw(options: SherpawStreamOptions): SherpawStreamResult {
     if (!options.inputAudioStream)
@@ -39,9 +53,7 @@ export function createProvider(config: { model: SherpawModelId }, host: SherpawT
       throw new Error(`Sherpaw model "${config.model}" is not exposed by this application.`)
     const { model, files } = resource
     // Vite resolves bundled URLs. Other entries keep their pinned remote URLs.
-    const provider = createSherpawProvider(files.source === 'remote'
-      ? { workerURL: host.workerURL, fetch: host.fetchModel }
-      : { workerURL: host.workerURL })
+    const provider = providerFor(`${config.model}:${files.metadata}:${files.data}`, files, host.workerURL)
     const transport = provider.speech({
       metadata: asRemoteUrl(new URL(files.metadata, document.baseURI), { signal: options.abortSignal }),
       data: asRemoteUrl(new URL(files.data, document.baseURI), { signal: options.abortSignal }),
@@ -79,14 +91,15 @@ export function createProvider(config: { model: SherpawModelId }, host: SherpawT
         })
       },
     }))
-    const pump = options.inputAudioStream.pipeThrough(new TransformStream({
+    const loaded = transport.loadSpeech()
+    const pump = loaded.then(() => options.inputAudioStream!.pipeThrough(new TransformStream({
       transform(chunk: ArrayBuffer | ArrayBufferView, controller) {
         const bytes = ArrayBuffer.isView(chunk)
           ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
           : new Uint8Array(chunk)
         controller.enqueue(toFloat32FromPCM16(bytes))
       },
-    })).pipeTo(live.input, { signal: options.abortSignal })
+    })).pipeTo(live.input, { signal: options.abortSignal }))
 
     const text = Promise.all([pump, live.done]).then(([, result]) => {
       // The snapshot stream retains corrected partials by sentence index.
@@ -122,6 +135,7 @@ export function createProvider(config: { model: SherpawModelId }, host: SherpawT
       for (const transport of active)
         transport.terminateSpeech()
       active.clear()
+      providers.clear()
     },
   }
 }
