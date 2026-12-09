@@ -19,7 +19,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -498,6 +498,10 @@ function pickLogFile(stateDir) {
   for (let index = 0; index < 10; index += 1) {
     const candidate = join(stateDir, index === 0 ? 'airi.log' : `airi-${index}.log`)
     try {
+      // A log that already reached the cap is retired instead of growing forever;
+      // a long run would otherwise fill the disk and slow every write.
+      if (existsSync(candidate) && statSync(candidate).size > 8 * 1024 * 1024)
+        continue
       const fd = openSync(candidate, 'a')
       closeSync(fd)
       return candidate
@@ -847,7 +851,7 @@ export function apply(ctx, rawConfig) {
    * config so a checkout path never has to live in the repository.
    */
   const airiConfig = () => {
-    const merged = { ...config.airi, ...(saved.airi ?? {}) }
+    const merged = { ...config.airi, ...saved.airi }
     merged.args = Array.isArray(merged.args) ? merged.args.filter((item) => typeof item === 'string') : []
     merged.cwd = typeof merged.cwd === 'string' ? merged.cwd : ''
     merged.command = typeof merged.command === 'string' ? merged.command : ''
@@ -876,10 +880,44 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /** The pid listening on a TCP port, or null when the port is free. */
+  const listenerPid = async (port) => {
+    try {
+      const { stdout } = await promisify(execFile)('netstat', ['-ano', '-p', 'TCP'], { timeout: 15000 })
+      const hit = stdout
+        .split(String.fromCharCode(10))
+        .find(line => line.includes(':' + port + ' ') && /LISTENING/i.test(line))
+      const pid = hit?.trim().split(/[ ]+/).pop()
+      return pid && pid !== '0' ? Number(pid) : null
+    }
+    catch {
+      return null
+    }
+  }
+
+  /** A debug port that no other process holds, so tooling never talks to a stale app. */
+  const freeDebugPort = async (wanted) => {
+    for (let port = wanted; port < wanted + 20; port += 1) {
+      if ((await listenerPid(port)) === null)
+        return port
+    }
+    return wanted
+  }
+
   const startPet = async () => {
+    const app = airiConfig()
     if (petLivePid() !== null)
       return { ok: true, already: true }
-    const app = airiConfig()
+    // A pet the panel did not start still owns the window and the debug port.
+    // Adopting it beats launching a second copy that silently quits on the
+    // single-instance lock.
+    const debugArg = app.args.find(arg => arg.startsWith('--remote-debugging-port='))
+    const wantedPort = debugArg ? Number(debugArg.split('=')[1]) : null
+    if (wantedPort) {
+      const holder = await listenerPid(wantedPort)
+      if (holder !== null)
+        return { ok: true, already: true, pid: holder, debugPort: wantedPort }
+    }
     if (!app.enabled)
       throw new Error('airi-command-not-configured')
 
@@ -896,17 +934,29 @@ export function apply(ctx, rawConfig) {
 
     // The executable is started directly, with piped output like the desktop
     // pet does: a detached child without pipes is reaped by the host.
-    const logFd = openSync(logFile, 'a')
-    const child = spawn(resolveExecutable(app, config), app.args, {
+    // An async stream keeps the host event loop free: a synchronous write blocks
+    // every bridge route while the disk answers, and the child then blocks on its
+    // full pipe, which freezes both processes.
+    const logStream = createWriteStream(logFile, { flags: 'a' })
+    logStream.on('error', () => {})
+    const args = [...app.args]
+    let debugPort = wantedPort
+    if (debugArg) {
+      // An occupied port would leave the new window without a debugging endpoint.
+      debugPort = await freeDebugPort(wantedPort)
+      const index = args.indexOf(debugArg)
+      args[index] = '--remote-debugging-port=' + debugPort
+    }
+    const child = spawn(resolveExecutable(app, config), args, {
       cwd: app.cwd || undefined,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    child.stdout?.on('data', chunk => writeSync(logFd, chunk))
-    child.stderr?.on('data', chunk => writeSync(logFd, chunk))
+    child.stdout?.on('data', chunk => logStream.write(chunk))
+    child.stderr?.on('data', chunk => logStream.write(chunk))
     child.once('exit', (code, signal) => {
-      try { closeSync(logFd) } catch { /* already closed */ }
+      try { logStream.end() } catch { /* already closed */ }
       if (petChild === child)
         petChild = null
       saved = saveState(config, { ...saved, pid: null, lastExit: describeExit(code, signal), lastExitAt: new Date().toISOString() })
@@ -924,7 +974,7 @@ export function apply(ctx, rawConfig) {
     child.unref?.()
     petChild = child
     saved = saveState(config, { ...saved, pid: child.pid })
-    return { ok: true, pid: child.pid, log: logFile }
+    return { ok: true, pid: child.pid, log: logFile, debugPort: debugPort ?? null }
   }
 
   const stopPet = () => {
@@ -1066,6 +1116,22 @@ export function apply(ctx, rawConfig) {
       return result
     })()
     return await ttsStarting
+  }
+
+  /** Launch the backend but never hold the request longer than the caller allows. */
+  const ensureTtsWithin = async (ms) => {
+    let timer
+    const fallback = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), ms)
+      timer.unref?.()
+    })
+    try {
+      return await Promise.race([ensureTts(), fallback])
+    }
+    finally {
+      if (timer)
+        clearTimeout(timer)
+    }
   }
 
   const uiState = () => ({
@@ -1362,8 +1428,19 @@ export function apply(ctx, rawConfig) {
   }))
 
   mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(async (req, res) => {
-    if (req.method === 'POST')
-      await ensureTts()
+    if (req.method === 'POST') {
+      const health = await speech.health()
+      if (!health?.enabled)
+        return sendJson(res, 503, { ok: false, error: 'tts-disabled' })
+      if (!health.reachable) {
+        // A cold backend gets a short launch window. Waiting for the whole start
+        // budget makes every later turn queue behind a synth that cannot run, and
+        // the pet looks frozen with the mouth never moving.
+        const started = await ensureTtsWithin(8000)
+        if (!started?.reachable)
+          return sendJson(res, 503, { ok: false, error: 'tts-unreachable', baseUrl: config.tts.baseUrl })
+      }
+    }
     return speech.handler(req, res)
   }))
 
@@ -1614,7 +1691,7 @@ export function apply(ctx, rawConfig) {
 
     if (action === 'stream') {
       res.writeHead(200, {
-        ...(cors ?? {}),
+        ...cors,
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache, no-transform',
         'connection': 'keep-alive',

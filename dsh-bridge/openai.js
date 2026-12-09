@@ -246,7 +246,7 @@ function toOpenAiUsage(raw) {
  * reply with only a `finish` event. The provider names the rejected model in the
  * failure, so the retry is decided on that message instead of guessing.
  */
-async function* runTurn(route, options) {
+export async function* runTurn(route, options) {
   const fallback = route.selectionModel
   const attempt = model => route.llm.stream({ ...options, model })
   const rejectedName = message => /unknown model|has no model|model not found/i.test(message)
@@ -380,7 +380,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       'cache-control': 'no-store, no-transform',
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
-      ...(cors ?? {}),
+      ...cors,
     })
     let frames = 0
     let chars = 0
@@ -410,6 +410,24 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
       controller.abort()
     })
 
+    // A turn that never emits a delta keeps the pet waiting with no way out,
+    // and the product reads that as a frozen app. Abort after a silent minute
+    // so the client gets an error it can speak about.
+    let idleTimer = null
+    const armIdle = () => {
+      if (idleTimer)
+        clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => controller.abort(), 60_000)
+      idleTimer.unref?.()
+    }
+    const disarmIdle = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = null
+      }
+    }
+    armIdle()
+
     let usage
     let toolCalls = false
     const seenCalls = new Set()
@@ -422,6 +440,7 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         signal: controller.signal,
         ...(tools.length > 0 ? { tools } : {}),
       })) {
+        armIdle()
         if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
           chars += chunk.text.length
           delta(chunk.text)
@@ -471,6 +490,9 @@ export function createChatCompletions({ resolveRoute, persona, allowedOrigins })
         res.write('data: [DONE]\n\n')
       }
       res.end()
+    }
+    finally {
+      disarmIdle()
     }
   }
 }
