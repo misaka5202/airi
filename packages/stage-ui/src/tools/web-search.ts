@@ -16,8 +16,11 @@ const TAVILY_SEARCH_URL = 'https://api.tavily.com/search'
 /** Search requests use fixed endpoints, independent of model input and chat provider settings. */
 const DEEPSEEK_SEARCH_URL = 'https://api.deepseek.com/v1/tools/search'
 
+/** The bridge that AIRI already runs next to the stage app; it needs no key. */
+const DSH_SEARCH_URL = 'http://127.0.0.1:5199/v1/search'
+
 /** The search service selected independently of the chat model. */
-export type WebSearchProvider = 'tavily' | 'deepseek'
+export type WebSearchProvider = 'tavily' | 'deepseek' | 'dsh'
 
 /** The name of the search tool. The chat shows the results of calls with this name as links. */
 export const WEB_SEARCH_TOOL_NAME = 'web_search'
@@ -299,7 +302,7 @@ export function parseWebSearchResults(text: string): { query: string, links: Web
 /**
  * Builds the `web_search` tool for the selected search service.
  *
- * Mount this only when the selected service has an API key.
+ * Mount this when the selected service can answer: Tavily and DeepSeek need an API key, `dsh` does not.
  * Results contain untrusted web content. Pair this tool with {@link WEB_SEARCH_TOOLSET_PROMPT} in the system prompt.
  *
  * @param options - Service credentials and request timeout.
@@ -307,6 +310,37 @@ export function parseWebSearchResults(text: string): { query: string, links: Web
  * @param options.apiKey - The selected service's API key.
  * @param options.timeoutMs - Request timeout in milliseconds. Defaults to 15000.
  */
+/** Reads the local bridge, which searches the web for AIRI without an API key. */
+async function searchDsh(input: WebSearchInput, maxResults: number, signal: AbortSignal): Promise<SearchResult[]> {
+  const response = await fetch(DSH_SEARCH_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: input.query, max_results: maxResults }),
+    signal,
+  })
+
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => '')).slice(0, 200)
+    throw new Error(`web search failed: dsh ${response.status}${detail ? `: ${detail}` : ''}`)
+  }
+
+  let json: { results?: Array<{ title?: string, url?: string, content?: string, snippet?: string }> }
+  try {
+    json = await response.json()
+  }
+  catch {
+    throw new Error('web search failed: dsh returned a non-JSON response')
+  }
+
+  return (json.results ?? [])
+    .filter(result => Boolean(result.title) && Boolean(result.url))
+    .map(result => ({
+      title: String(result.title),
+      url: String(result.url),
+      snippet: String(result.content ?? result.snippet ?? ''),
+    }))
+}
+
 export async function createWebSearchTools(options: { provider: WebSearchProvider, apiKey: string, timeoutMs?: number }): Promise<Tool[]> {
   const { provider, apiKey, timeoutMs = DEFAULT_TIMEOUT_MS } = options
 
@@ -346,7 +380,9 @@ export async function createWebSearchTools(options: { provider: WebSearchProvide
         const input = rawInput as WebSearchInput
         // rawTool does not validate Tavily input, so enforce the result-count bounds here.
         const maxResults = Math.min(Math.max(MIN_MAX_RESULTS, Math.trunc(input.max_results ?? DEFAULT_MAX_RESULTS)), MAX_MAX_RESULTS)
-        const results = await searchTavily(apiKey, input, maxResults, signal)
+        const results = provider === 'dsh'
+          ? await searchDsh(input, maxResults, signal)
+          : await searchTavily(apiKey, input, maxResults, signal)
         return formatResults(input.query, results)
       },
     }),

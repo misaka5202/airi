@@ -34,7 +34,9 @@ export const useWebSearchStore = defineStore('web-search', () => {
         apiKey.value = value
     },
   })
-  const configured = computed(() => enabled.value && activeApiKey.value.trim().length > 0)
+  // The local bridge searches without a key, so the dsh service is configured
+  // as soon as it is enabled.
+  const configured = computed(() => enabled.value && (provider.value === 'dsh' || activeApiKey.value.trim().length > 0))
 
   // Keep the safety/when-to-search guidance mounted iff the tool is mounted.
   // Clauses must key off the same `configured` gate the tool does, never a raw
