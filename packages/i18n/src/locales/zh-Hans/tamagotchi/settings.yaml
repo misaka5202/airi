@@ -34,6 +34,13 @@ pages:
       title: MCP 服务器
   system:
     general:
+      presence:
+        screen:
+          title: 屏幕感知
+          description: 每隔几秒读取屏幕上新出现的文字，作为上下文发送给 AIRI。
+        ambient:
+          title: 环境声音感知
+          description: 监听系统声音，在听到声音时告知 AIRI。
       hide-app-icon:
         title: 隐藏任务栏 / Dock 图标
         description: 仅保留托盘图标，通过托盘菜单打开窗口或退出应用。修改立即生效。

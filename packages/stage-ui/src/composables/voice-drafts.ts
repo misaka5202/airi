@@ -8,6 +8,7 @@ import { ref } from 'vue'
 
 import { useChatStore } from '../stores/chat'
 import { useHearingStore } from '../stores/modules/hearing'
+import { useDshPresence } from './use-dsh-presence'
 
 /**
  * Owns voice draft selection, source evidence, and submission to the chat runtime.
@@ -18,6 +19,7 @@ import { useHearingStore } from '../stores/modules/hearing'
 export function useVoiceDrafts(report: (cause: unknown) => void, tools: () => readonly ChatToolReference[] | undefined, autoSend?: (submission: SpeechSubmission) => boolean) {
   const chat = useChatStore()
   const hearing = useHearingStore()
+  const presence = useDshPresence()
   const sendsAtOnce = autoSend ?? (() => hearing.autoSendEnabled)
   const drafts = ref<VoiceDraft[]>([])
   const frontDraftId = ref<string>()
@@ -47,6 +49,8 @@ export function useVoiceDrafts(report: (cause: unknown) => void, tools: () => re
   async function acceptSpeech(submission: SpeechSubmission, signal: AbortSignal) {
     signal.throwIfAborted()
     const text = submission.text.trim()
+    // The pet hears the same transcript as the chat, so an open presence session keeps its context.
+    void presence.pushSpeech(text)
     const sendNow = sendsAtOnce(submission)
     const existing = sendNow
       ? undefined

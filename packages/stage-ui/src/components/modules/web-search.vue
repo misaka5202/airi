@@ -9,6 +9,7 @@ const { t } = useI18n()
 const webSearchStore = useWebSearchStore()
 const { enabled, provider, activeApiKey, configured } = storeToRefs(webSearchStore)
 const providers = [
+  { label: 'DSH', value: 'dsh' },
   { label: 'Tavily', value: 'tavily' },
   { label: 'DeepSeek', value: 'deepseek' },
 ]
@@ -36,6 +37,12 @@ const providers = [
       :description="t('settings.pages.modules.web-search.deepseek.api-key-description')"
       :placeholder="t('settings.pages.modules.web-search.deepseek.api-key-placeholder')"
     />
+    <p
+      v-else-if="provider === 'dsh'"
+      class="text-sm text-neutral-500"
+    >
+      {{ t('settings.pages.modules.web-search.dsh.description') }}
+    </p>
     <FieldInput
       v-else
       v-model="activeApiKey"

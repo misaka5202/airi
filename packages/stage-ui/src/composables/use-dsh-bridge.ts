@@ -6,14 +6,14 @@
  * lands in the console.
  */
 
-import { probeDshBridge, wireDshProvider, alignDshModel } from '../libs/dsh-bridge'
+import { alignDshModel, probeDshBridge, wireDshProvider } from '../libs/dsh-bridge'
 import { kwsVocabularyModel } from '../libs/voice/kws-model'
 import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
 import { sharedOnboardingSteps, useOnboardingStore } from '../stores/onboarding'
 import { useProviderConfigStore } from '../stores/providers/config'
-import { useDshHalfDuplex } from './use-dsh-half-duplex'
 import { useWakeWordsStore } from '../stores/wake-words'
+import { useDshHalfDuplex } from './use-dsh-half-duplex'
 
 /**
  * The wake word the bridge installs on a fresh character.
@@ -200,6 +200,13 @@ export function useDefaultTranscriber() {
   }
 }
 
+/** Reads the reachability flag from either the boolean or the object shape. */
+function factorioReachable(value: unknown) {
+  if (value === true)
+    return true
+  return typeof value === 'object' && value !== null && (value as { reachable?: boolean }).reachable === true
+}
+
 /** Where the outcome of the probe lands, for the settings page to read. */
 export interface DshBridgeStatus {
   connected: boolean
@@ -218,6 +225,17 @@ export function getDshBridgeStatus(): DshBridgeStatus {
   return status
 }
 
+/**
+ * Origin of a connected bridge, with a trailing slash.
+ *
+ * Endpoints outside the OpenAI surface, such as the presence session, are relative to this origin.
+ */
+export function getDshBridgeBaseUrl(): string | undefined {
+  if (!status.connected || !status.baseUrl)
+    return undefined
+  return status.baseUrl.endsWith('/') ? status.baseUrl : `${status.baseUrl}/`
+}
+
 /** Subscribe to status changes. Returns the unsubscribe function. */
 export function onDshBridgeStatus(listener: (next: DshBridgeStatus) => void): () => void {
   listeners.add(listener)
@@ -226,6 +244,9 @@ export function onDshBridgeStatus(listener: (next: DshBridgeStatus) => void): ()
 
 function publish(next: DshBridgeStatus) {
   status = next
+  // NOTICE: the pet window has no devtools entry point, so the last probe stays
+  // readable from a debugging session. Removal condition: the settings page shows it.
+  ;(globalThis as Record<string, unknown>).__dshBridgeStatus = next
   for (const listener of listeners)
     listener(next)
 }
@@ -282,7 +303,9 @@ export async function connectDshBridge(): Promise<DshBridgeStatus> {
       baseUrl: bridge.baseUrl,
       model: bridge.model,
       label: bridge.label,
-      factorio: bridge.factorio === true,
+      // The payload arrived as an object with `reachable`, yet the type says boolean,
+      // so accept both shapes instead of trusting either one.
+      factorio: factorioReachable(bridge.factorio),
     })
     return status
   }

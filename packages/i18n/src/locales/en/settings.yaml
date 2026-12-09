@@ -1709,6 +1709,8 @@ pages:
       enable: Enable Web Search
       enable-description: Allow AIRI to search the web during chat
       provider: Search provider
+      dsh:
+        description: Searches through the local DSH bridge. No API key is needed.
       deepseek:
         api-key: DeepSeek API Key
         api-key-description: Enter a DeepSeek API key for web search. This key is separate from your chat provider settings.

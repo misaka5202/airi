@@ -7,8 +7,9 @@ import { themeColorFromValue, useThemeColor } from '@proj-airi/stage-layouts/com
 import { artistrySyncConfig } from '@proj-airi/stage-shared'
 import { ToasterRoot } from '@proj-airi/stage-ui/components'
 import { updateModelAssetStatus, useInferencePreload } from '@proj-airi/stage-ui/composables'
-import { copyArrayBuffer } from '@proj-airi/stage-ui/libs/data-transfer'
 import { connectDshBridge } from '@proj-airi/stage-ui/composables/use-dsh-bridge'
+import { useDshPresence } from '@proj-airi/stage-ui/composables/use-dsh-presence'
+import { copyArrayBuffer } from '@proj-airi/stage-ui/libs/data-transfer'
 import { usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
 import { initializeAnalytics } from '@proj-airi/stage-ui/libs/product-signals'
 import { isSherpawModelBundled, setSherpawModelAssetHost } from '@proj-airi/stage-ui/libs/providers/providers/sherpaw/model-assets'
@@ -29,7 +30,7 @@ import { useVisionStore } from '@proj-airi/stage-ui/stores/modules/vision'
 import { useOnboardingStore } from '@proj-airi/stage-ui/stores/onboarding'
 import { usePerfTracerBridgeStore } from '@proj-airi/stage-ui/stores/perf-tracer-bridge'
 import { listProvidersForPluginHost, shouldPublishPluginHostCapabilities } from '@proj-airi/stage-ui/stores/plugin-host-capabilities'
-import { useSettings, useSettingsAudioDevice } from '@proj-airi/stage-ui/stores/settings'
+import { useSettings, useSettingsAudioDevice, useSettingsPresence } from '@proj-airi/stage-ui/stores/settings'
 import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
 import { useTheme } from '@proj-airi/ui'
 import { isEqual } from 'es-toolkit'
@@ -72,6 +73,8 @@ import { initializeElectronAuthCallbackBridge } from './bridges/electron-auth-ca
 import { initializeIOTraceHubBridge } from './bridges/io-trace-hub'
 import { initializeStageThreeRuntimeTraceBridge } from './bridges/stage-three-runtime-trace'
 import { useDevicePermissions } from './composables/use-device-permissions'
+import { useDshAmbientAudio } from './composables/use-dsh-ambient-audio'
+import { useDshScreenAwareness } from './composables/use-dsh-screen-awareness'
 import { useLanguage } from './composables/use-language'
 import { useFullscreenStore } from './stores/fullscreen'
 import { useServerChannelSettingsStore } from './stores/settings/server-channel'
@@ -182,7 +185,29 @@ function createFullStageRuntime() {
   const pluginHostInspectorStore = usePluginHostInspectorStore()
   const stageWindowLifecycleStore = useStageWindowLifecycleStore()
   const settingsAudioDeviceStore = useSettingsAudioDevice()
+  const settingsPresenceStore = useSettingsPresence()
+  const presence = useDshPresence()
+  const screenAwareness = useDshScreenAwareness()
+  const ambientAudio = useDshAmbientAudio()
   const artistryStore = useArtistryStore()
+
+  // Each ambient input follows its switch on the system settings page.
+  watch(() => settingsPresenceStore.screenAwarenessEnabled, (enabled) => {
+    if (!enabled) {
+      screenAwareness.stop()
+      return
+    }
+    if (windowContext.leadership === 'leader-only')
+      void screenAwareness.start()
+  })
+  watch(() => settingsPresenceStore.ambientAudioEnabled, (enabled) => {
+    if (!enabled) {
+      ambientAudio.stop()
+      return
+    }
+    if (windowContext.leadership === 'leader-only')
+      void ambientAudio.start()
+  })
   useConsciousnessStore()
   useHearingStore()
   useSpeechStore()
@@ -315,6 +340,14 @@ function createFullStageRuntime() {
     async initialize() {
       initializeAnalytics()
       await connectDshBridge()
+      // The pet window hosts the presence session and the two ambient inputs. Other windows stay passive.
+      if (windowContext.leadership === 'leader-only') {
+        await presence.start()
+        if (settingsPresenceStore.screenAwarenessEnabled)
+          await screenAwareness.start()
+        if (settingsPresenceStore.ambientAudioEnabled)
+          await ambientAudio.start()
+      }
       await authStore.initialize()
       await displayModelsStore.initialize()
       await cardStore.initialize()
@@ -368,6 +401,9 @@ function createFullStageRuntime() {
     dispose() {
       stopAuthenticatedSetup?.()
       stopLoggedOutSetup?.()
+      screenAwareness.stop()
+      ambientAudio.stop()
+      presence.stop()
       characterOrchestratorStore.dispose()
       contextBridgeStore.dispose()
     },

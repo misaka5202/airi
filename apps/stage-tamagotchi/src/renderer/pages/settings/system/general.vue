@@ -2,6 +2,7 @@
 import SettingsGeneralFields from '@proj-airi/stage-pages/components/settings-general-fields.vue'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { useSettingsPresence } from '@proj-airi/stage-ui/stores/settings'
 import { FieldCheckbox } from '@proj-airi/ui'
 import { onMounted, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -10,6 +11,7 @@ import { toast } from 'vue-sonner'
 import { electron, electronAppIconGet, electronAppIconSet } from '../../../../shared/eventa'
 
 const { t } = useI18n()
+const presence = useSettingsPresence()
 const getHidden = useElectronEventaInvoke(electronAppIconGet)
 const setHidden = useElectronEventaInvoke(electronAppIconSet)
 const isLinux = useElectronEventaInvoke(electron.app.isLinux)
@@ -39,6 +41,16 @@ async function updateHidden(hidden: boolean) {
 <template>
   <SettingsGeneralFields>
     <template #additional-fields>
+      <FieldCheckbox
+        v-model="presence.screenAwarenessEnabled"
+        :label="t('tamagotchi.settings.pages.system.general.presence.screen.title')"
+        :description="t('tamagotchi.settings.pages.system.general.presence.screen.description')"
+      />
+      <FieldCheckbox
+        v-model="presence.ambientAudioEnabled"
+        :label="t('tamagotchi.settings.pages.system.general.presence.ambient.title')"
+        :description="t('tamagotchi.settings.pages.system.general.presence.ambient.description')"
+      />
       <FieldCheckbox
         v-if="hideAppIcon !== undefined"
         :model-value="hideAppIcon"

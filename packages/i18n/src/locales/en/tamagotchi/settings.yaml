@@ -34,6 +34,13 @@ pages:
       title: MCP Server
   system:
     general:
+      presence:
+        screen:
+          title: Screen awareness
+          description: Read new on-screen text every few seconds and send it to AIRI as context.
+        ambient:
+          title: Ambient sound awareness
+          description: Listen to system sound and tell AIRI when it hears something.
       hide-app-icon:
         title: Hide taskbar / Dock icon
         description: Keep AIRI in the tray only. Use the tray menu to open windows or quit. Changes apply immediately.
