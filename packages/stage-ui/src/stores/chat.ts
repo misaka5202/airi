@@ -26,6 +26,7 @@ import { useI18n } from 'vue-i18n'
 
 import { getConversationAnalyticsSurface } from '../composables'
 import { useAiriRuntimePrompt } from '../composables/use-airi-runtime-prompt'
+import { getDshBridgeStatus } from '../composables/use-dsh-bridge'
 import { getTraceSink, LOCAL_AGENT_ACTOR } from '../composables/use-trace'
 import { modelDeclaresImageInput, useChatVision } from '../composables/vision/use-chat-vision'
 import { useVisionInference } from '../composables/vision/use-vision-inference'
@@ -52,7 +53,6 @@ import { createUseRecipeTool } from '../tools/use-recipe'
 import { createWakeWordTool } from '../tools/wake-words'
 import { useLLM } from './ai/chat-llm/llm'
 import { resolveLlmTools } from './ai/chat-llm/tool-resolver'
-import { getDshBridgeStatus } from '../composables/use-dsh-bridge'
 import { useLlmToolsStore } from './ai/chat-llm/tools'
 import { useLlmToolsetPromptsStore } from './ai/chat-llm/toolset-prompts'
 import { useAuthStore } from './auth'
@@ -986,9 +986,28 @@ export const useChatStore = defineStore('chat', () => {
       llmSpan.instant(AgentNames.LLMFirstChunk, undefined, firstChunkAt)
     }
 
+    // A provider that stays silent leaves the turn pending with no way out, and the
+    // user reads that as a frozen app. Abort after two idle minutes so the turn
+    // ends with an error the UI can show and the user can retry.
+    const idleController = new AbortController()
+    let idleTimer: ReturnType<typeof setTimeout> | undefined
+    const armIdleWatchdog = () => {
+      if (idleTimer)
+        clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => idleController.abort(new Error('The provider stayed silent for 120 seconds')), 120_000)
+    }
+    const disarmIdleWatchdog = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = undefined
+      }
+    }
+    armIdleWatchdog()
+
     try {
       await llmStore.stream(model, chatProvider, providerContext, {
         ...options,
+        abortSignal: options?.abortSignal ? AbortSignal.any([options.abortSignal, idleController.signal]) : idleController.signal,
         tools: withRunTools(options?.tools, options?.requestCorrelation),
         prepareStringContent: prepareTextOnlyAudioContext,
         headers: requestHeaders(options?.providerId),
@@ -1122,6 +1141,7 @@ export const useChatStore = defineStore('chat', () => {
           await options?.onGeneratedTurn?.(turn)
         },
         onStreamEvent: async (event: StreamEvent) => {
+          armIdleWatchdog()
           if (isTextDelta(event)) {
             llmOutputChunkCount += 1
             llmOutputChunkLengths.push(event.text.length)
@@ -1165,6 +1185,7 @@ export const useChatStore = defineStore('chat', () => {
       throw error
     }
     finally {
+      disarmIdleWatchdog()
       const attrs = {
         [AgentAttributes.LLMOutputChunkCount]: llmOutputChunkCount,
         [AgentAttributes.LLMOutputChunkLengths]: llmOutputChunkLengths,
