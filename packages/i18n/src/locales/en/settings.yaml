@@ -2421,6 +2421,13 @@ pages:
           validation:
             error-missing-api-key: Please enter an API key to test the voice.
         title: ElevenLabs
+      dsh-asr:
+        baseUrlDescription: Address of the local bridge, which forwards transcription to FunASR on the same machine.
+        baseUrlLabel: Bridge address
+        description: Local speech-to-text through FunASR behind the Harness bridge.
+        modelDescription: The model id the bridge forwards. Keep funasr unless the bridge maps another name.
+        modelLabel: Model
+        title: Local ASR (FunASR)
       dsh-speech:
         baseUrlDescription: Address of the local bridge, which forwards to GPT-SoVITS on the same machine.
         baseUrlLabel: Bridge address

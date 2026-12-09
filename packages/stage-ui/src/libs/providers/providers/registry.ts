@@ -6,6 +6,7 @@ import type { ProviderConfigContext, ProviderDefinition } from '../types'
 import type { providerAliyunNlsTranscription } from './aliyun-nls'
 import type { providerAppleSpeechTranscription } from './apple-speech'
 import type { providerAppleVision } from './apple-vision'
+import type { providerDshAsr } from './dsh-asr'
 import type { providerDshSpeech } from './dsh-speech'
 import type {
   providerAppLocalAudioSpeech,
@@ -35,6 +36,7 @@ type StageOnlyProviderId
     | typeof providerAppLocalAudioTranscription.id
     | typeof providerBrowserLocalAudioSpeech.id
     | typeof providerBrowserLocalAudioTranscription.id
+    | typeof providerDshAsr.id
     | typeof providerDshSpeech.id
     | typeof providerNvidia.id
     | typeof providerOfficialChat.id
