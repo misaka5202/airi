@@ -942,7 +942,9 @@ export function apply(ctx, rawConfig) {
     // full pipe, which freezes both processes.
     const logStream = createWriteStream(logFile, { flags: 'a' })
     logStream.on('error', () => {})
-    const args = [...app.args]
+    // A heap cap or in-process GPU, saved by an older panel session, stalls the
+    // whole app: the main process collects garbage on its own thread.
+    const args = app.args.filter(arg => !arg.startsWith('--js-flags') && arg !== '--in-process-gpu')
     let debugPort = wantedPort
     if (debugArg) {
       // An occupied port would leave the new window without a debugging endpoint.
