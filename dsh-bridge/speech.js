@@ -156,9 +156,16 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     const { enabled, baseUrl, timeoutMs = 60000 } = backend()
     if (!enabled)
       throw Object.assign(new Error('tts backend disabled'), { status: 503 })
-    const resolved = await catalog.resolve(voice)
-    if (!resolved)
-      throw Object.assign(new Error('voice not found'), { status: 400 })
+    let resolved = await catalog.resolve(voice)
+    if (!resolved) {
+      // AIRI keeps whatever voice id it saved last, and that id outlives a
+      // replaced catalog. Falling back to the current voice keeps her speaking
+      // instead of answering 400 and going silent.
+      const fallback = await catalog.resolve('default')
+      if (!fallback)
+        throw Object.assign(new Error('voice not found'), { status: 400 })
+      resolved = fallback
+    }
     if (!resolved.refAudioPath)
       throw Object.assign(new Error('voice needs a reference audio file; download the model and set its paths in the panel'), { status: 400 })
 

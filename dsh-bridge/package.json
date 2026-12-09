@@ -1,6 +1,6 @@
 {
   "name": "@airi-dsh/bridge",
-  "version": "0.6.3",
+  "version": "0.7.10",
   "description": "OpenAI-compatible bridge that serves the DeepSeek Harness model to an AIRI stage app, with no client-side model configuration.",
   "type": "module",
   "license": "MIT",
@@ -26,12 +26,20 @@
     "scripts/speech-slot.test.mjs",
     "scripts/openai-tools.test.mjs",
     "factorio.js",
-    "scripts/factorio.test.mjs"
+    "scripts/factorio.test.mjs",
+    "session.js",
+    "scripts/session.test.mjs",
+    "scripts/session-live.mjs",
+    "media.js",
+    "scripts/media.test.mjs",
+    "scripts/fold.test.mjs",
+    "tools-session.js",
+    "scripts/tools.test.mjs"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js",
+    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js && node --check session.js && node --check media.js && node --check tools-session.js",
     "build:client": "node scripts/build-client.mjs",
-    "test": "node scripts/selftest.mjs && node scripts/speech-slot.test.mjs && node scripts/openai-tools.test.mjs && node scripts/factorio.test.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/speech-slot.test.mjs && node scripts/openai-tools.test.mjs && node scripts/factorio.test.mjs && node scripts/session.test.mjs && node scripts/media.test.mjs && node scripts/fold.test.mjs",
     "prepack": "npm run check && npm test"
   },
   "keywords": [

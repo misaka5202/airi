@@ -25,8 +25,12 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, streamStats } from './openai.js'
+import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, runTurn, streamStats } from './openai.js'
+import { createSessionService } from './session.js'
+import { analyzeSamples, createMedia } from './media.js'
+import { createSessionTools } from './tools-session.js'
 import { createFactorio } from './factorio.js'
+import { createSearch } from './search.js'
 import { createSpeech } from './speech.js'
 import { createCatalog } from './voices.js'
 
@@ -227,6 +231,28 @@ function sendJson(res, status, value, extraHeaders) {
   res.end(body)
 }
 
+/** An image or a PCM blob arrives as bytes, not JSON. */
+function readRaw(req, limit = 16 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error('body-too-large'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+    req.on('close', () => {
+      if (!req.complete)
+        reject(new Error('client closed the request'))
+    })
+  })
+}
 function readBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = []
@@ -1284,8 +1310,57 @@ export function apply(ctx, rawConfig) {
     allowedOrigins: config.allowedOrigins,
   }
 
+
+  // Local probes for the pet's eyes and ears; no model call is involved.
+  const media = createMedia({ config, log: message => console.warn(`[airi-bridge] ${message}`) })
+
+  // The tools a turn may call: the game, the screen, the memory file.
+  const sessionTools = createSessionTools({
+    factorio,
+    media,
+    log: message => console.warn(`[airi-bridge] ${message}`),
+  })
+
+  // A caller that keeps a conversation open sends transcript chunks and reads
+  // one event stream back. The model work stays on the Harness.
+  const sessions = createSessionService({
+    resolveRoute: openAiDeps.resolveRoute,
+    runTurn,
+    persona: config.persona,
+    tools: sessionTools,
+    memoryText: () => {
+      try {
+        return existsSync(sessionTools.memoryFile) ? readFileSync(sessionTools.memoryFile, 'utf8') : ''
+      }
+      catch {
+        return ''
+      }
+    },
+    log: message => console.warn(`[airi-bridge] ${message}`),
+  })
+  ctx.effect(() => () => sessions.close())
   mount(`${ROUTE_BASE}/v1/models`, createModels(openAiDeps))
   mount(`${ROUTE_BASE}/v1/chat/completions`, createChatCompletions(openAiDeps))
+  const webSearch = createSearch({ log: message => console.warn(`[airi-bridge] search: ${message}`) })
+  mount(`${ROUTE_BASE}/v1/search`, withCors(async (req, res) => {
+    if (req.method === 'OPTIONS')
+      return sendJson(res, 204, {})
+    let query = ''
+    let count = 8
+    if (req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}))
+      query = String(body?.query ?? body?.q ?? '')
+      count = Math.min(20, Math.max(1, Number(body?.max_results ?? body?.count) || 8))
+    }
+    else {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      query = url.searchParams.get('q') ?? url.searchParams.get('query') ?? ''
+      count = Math.min(20, Math.max(1, Number(url.searchParams.get('count')) || 8))
+    }
+    const result = await webSearch.search(query, { count })
+    return sendJson(res, 200, { query: result.query, results: result.results })
+  }))
+
   mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(async (req, res) => {
     if (req.method === 'POST')
       await ensureTts()
@@ -1486,12 +1561,19 @@ export function apply(ctx, rawConfig) {
   idleWatchdog.unref?.()
   ctx.effect(() => () => clearInterval(idleWatchdog))
 
+  // A failing request leaves only a status code at the caller, so the last
+  // failures keep their stacks for /debug/failures.
+  const recentFailures = []
+
   const server = createServer((req, res) => {
     try {
       // An async handler rejects instead of throwing, and a rejection here
       // would end the app the same way a throw does.
       Promise.resolve(handleStandalone(req, res)).catch((error) => {
         console.warn(`[airi-bridge] request failed: ${error?.message ?? error}`)
+        recentFailures.push({ at: new Date().toISOString(), path: req.url, origin: req.headers?.origin ?? null, error: String(error?.message ?? error), stack: String(error?.stack ?? '') })
+        if (recentFailures.length > 20)
+          recentFailures.splice(0, recentFailures.length - 20)
         try {
           sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
         }
@@ -1509,6 +1591,63 @@ export function apply(ctx, rawConfig) {
     }
   })
 
+  /** The keep-open conversation: create, push a transcript chunk, read, cut. */
+  const handleSession = async (req, res, id, action) => {
+    const cors = corsHeaders(req, config.allowedOrigins)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors ?? {})
+      res.end()
+      return
+    }
+
+    if (!id) {
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      const body = await readBody(req).catch(() => ({}))
+      const entry = sessions.create({ system: body?.system, model: body?.model })
+      return sendJson(res, 200, { ok: true, ...sessions.summary(entry) }, cors)
+    }
+
+    const entry = sessions.session(id)
+    if (!entry)
+      return sendJson(res, 404, { ok: false, error: 'unknown-session' }, cors)
+
+    if (action === 'stream') {
+      res.writeHead(200, {
+        ...(cors ?? {}),
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'connection': 'keep-alive',
+      })
+      const blankLine = String.fromCharCode(10, 10)
+      const push = event => res.write('data: ' + JSON.stringify(event) + blankLine)
+      entry.listeners.add(push)
+      push({ type: 'hello', ...sessions.summary(entry) })
+      const beat = setInterval(() => res.write(`: ${sessions.summary(entry).state}${String.fromCharCode(10)}`), 15000)
+      beat.unref?.()
+      req.on('close', () => {
+        clearInterval(beat)
+        entry.listeners.delete(push)
+      })
+      return
+    }
+
+    if (action === 'input') {
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      const body = await readBody(req).catch(() => ({}))
+      const result = await sessions.append(entry, body?.text)
+      return sendJson(res, 200, { ...result, ...sessions.summary(entry) }, cors)
+    }
+
+    if (action === 'interrupt') {
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      return sendJson(res, 200, { ...sessions.interrupt(entry), ...sessions.summary(entry) }, cors)
+    }
+
+    return sendJson(res, 200, { ok: true, ...sessions.summary(entry) }, cors)
+  }
   const handleStandalone = async (req, res) => {
     let path
     try {
@@ -1516,6 +1655,206 @@ export function apply(ctx, rawConfig) {
     }
     catch {
       return sendJson(res, 400, { ok: false, error: 'bad-url' })
+    }
+
+    if (path === '/v1/memory/profile' || path === `${ROUTE_BASE}/v1/memory/profile`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method !== 'GET')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      const file = sessionTools.memoryFile
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      return sendJson(res, 200, { ok: true, file, text }, cors)
+    }
+    // AIRI talks to Ollama for vision, so the same OCR runs behind Ollama's chat
+    // shape. That lets the stage app read on-screen text with no model download.
+    if (path === '/api/chat' || path === `${ROUTE_BASE}/api/chat`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      const body = await readBody(req).catch(() => ({}))
+      const messages = Array.isArray(body?.messages) ? body.messages : []
+      const images = []
+      for (const message of messages) {
+        if (!Array.isArray(message?.images))
+          continue
+        for (const image of message.images) {
+          if (typeof image !== 'string' || image.length === 0)
+            continue
+          const comma = image.indexOf(',')
+          const payload = image.startsWith('data:') && comma >= 0 ? image.slice(comma + 1) : image
+          images.push(Buffer.from(payload, 'base64'))
+        }
+      }
+      const texts = []
+      for (const image of images) {
+        const result = await media.ocr(image)
+        if (result?.ok && result.text)
+          texts.push(String(result.text))
+      }
+      const content = texts.join('\n').trim() || (images.length > 0 ? '(这段画面里没有可识别的文字)' : '(没有收到画面)')
+      return sendJson(res, 200, { model: body?.model ?? 'dsh-ocr', created_at: new Date().toISOString(), message: { role: 'assistant', content }, done: true }, cors)
+    }
+
+    // The same OCR behind the chat-completions shape, so any OpenAI-compatible
+    // vision provider can point at this bridge and read text off the screen.
+    if (path === '/ocr/v1/chat/completions' || path === `${ROUTE_BASE}/ocr/v1/chat/completions`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      const body = await readBody(req).catch(() => ({}))
+      const messages = Array.isArray(body?.messages) ? body.messages : []
+      const pictures = []
+      for (const message of messages) {
+        const parts = Array.isArray(message?.content) ? message.content : []
+        for (const part of parts) {
+          if (part?.type !== 'image_url')
+            continue
+          const raw = part?.image_url?.url ?? part?.image_url
+          if (typeof raw !== 'string' || raw.length === 0)
+            continue
+          const comma = raw.indexOf(',')
+          pictures.push(Buffer.from(raw.startsWith('data:') && comma >= 0 ? raw.slice(comma + 1) : raw, 'base64'))
+        }
+      }
+      const texts = []
+      for (const picture of pictures) {
+        const result = await media.ocr(picture)
+        if (result?.ok && result.text)
+          texts.push(String(result.text))
+      }
+      const content = texts.join('\n').trim()
+      return sendJson(res, 200, {
+        id: `chatcmpl-ocr-${Date.now()}`,
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: body?.model ?? 'dsh-ocr',
+        choices: [{ index: 0, message: { role: 'assistant', content: content || '(no text on this screen)' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      }, cors)
+    }
+
+    if (path === '/v1/vision/ocr' || path === `${ROUTE_BASE}/v1/vision/ocr`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      let image
+      try {
+        if (String(req.headers['content-type'] ?? '').startsWith('image/')) {
+          image = await readRaw(req)
+        }
+        else {
+          const body = await readBody(req)
+          image = typeof body?.image === 'string' ? Buffer.from(body.image, 'base64') : Buffer.alloc(0)
+        }
+      }
+      catch (error) {
+        return sendJson(res, 400, { ok: false, error: error.message }, cors)
+      }
+      return sendJson(res, 200, await media.ocr(image), cors)
+    }
+
+    if (path === '/v1/audio/analyze' || path === `${ROUTE_BASE}/v1/audio/analyze`) {
+      const cors = corsHeaders(req, config.allowedOrigins)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors ?? {})
+        res.end()
+        return
+      }
+      if (req.method !== 'POST')
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
+      let body
+      try {
+        body = await readBody(req)
+      }
+      catch (error) {
+        return sendJson(res, 400, { ok: false, error: error.message }, cors)
+      }
+      const raw = typeof body?.pcm === 'string' ? Buffer.from(body.pcm, 'base64') : Buffer.alloc(0)
+      const rate = Number.isFinite(body?.sampleRate) ? Math.trunc(body.sampleRate) : 16000
+      const count = Math.floor(raw.length / 2)
+      const samples = new Int16Array(count)
+      for (let index = 0; index < count; index++)
+        samples[index] = raw.readInt16LE(index * 2)
+      return sendJson(res, 200, analyzeSamples(samples, rate), cors)
+    }
+    const sessionPath = path.match(/^\/(?:airi-pet\/api\/)?v1\/session(?:\/([A-Za-z0-9_]+))?(?:\/(input|stream|interrupt))?$/)
+    if (sessionPath)
+      return handleSession(req, res, sessionPath[1], sessionPath[2] ?? '')
+    if (path === '/debug/services') {
+      // Which host services this profile actually exposes, so a reuse attempt
+      // starts from an answer instead of a guess.
+      const names = ['agent', 'agents', 'session', 'sessions', 'conversation', 'llm', 'agentDefaultModel', 'tools', 'skills', 'compaction', 'memory', 'mcp']
+      const report = {}
+      for (const name of names) {
+        let value
+        try {
+          value = ctx.get?.(name)
+        }
+        catch (error) {
+          report[name] = `throws: ${error?.message ?? error}`
+          continue
+        }
+        if (!value) {
+          report[name] = null
+          continue
+        }
+        const keys = []
+        for (const key in value) {
+          if (keys.length >= 18)
+            break
+          keys.push(key)
+        }
+        report[name] = { type: typeof value, keys }
+      }
+      const wanted = new URL(req.url, 'http://127.0.0.1').searchParams.get('name')
+      if (wanted) {
+        // A deep read lists every own member, so a reuse attempt can name a method.
+        let value
+        try {
+          value = ctx.get?.(wanted)
+        }
+        catch (error) {
+          return sendJson(res, 200, { name: wanted, error: String(error?.message ?? error) })
+        }
+        if (!value)
+          return sendJson(res, 200, { name: wanted, value: null })
+        const members = {}
+        for (const key of Object.getOwnPropertyNames(value)) {
+          if (key === 'ctx')
+            continue
+          let member
+          try {
+            member = value[key]
+          }
+          catch {
+            members[key] = 'unreadable'
+            continue
+          }
+          members[key] = typeof member === 'function'
+            ? `function/${String(member.length)}`
+            : `${typeof member}${Array.isArray(member) ? '[]' : ''}`
+        }
+        return sendJson(res, 200, { name: wanted, members })
+      }
+      return sendJson(res, 200, { services: report })
+    }
+    if (path === '/debug/failures') {
+      return sendJson(res, 200, { failures: recentFailures })
     }
 
     if (path === '/debug/requests') {
