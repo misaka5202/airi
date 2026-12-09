@@ -37,9 +37,9 @@
     "scripts/tools.test.mjs"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js && node --check session.js && node --check media.js && node --check tools-session.js",
+    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js && node --check session.js && node --check media.js && node --check tools-session.js && node --check asr.js",
     "build:client": "node scripts/build-client.mjs",
-    "test": "node scripts/selftest.mjs && node scripts/speech-slot.test.mjs && node scripts/openai-tools.test.mjs && node scripts/factorio.test.mjs && node scripts/session.test.mjs && node scripts/media.test.mjs && node scripts/fold.test.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/speech-slot.test.mjs && node scripts/openai-tools.test.mjs && node scripts/factorio.test.mjs && node scripts/session.test.mjs && node scripts/media.test.mjs && node scripts/fold.test.mjs && node scripts/asr.test.mjs",
     "prepack": "npm run check && npm test"
   },
   "keywords": [

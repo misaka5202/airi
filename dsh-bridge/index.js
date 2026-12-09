@@ -21,6 +21,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -31,6 +32,7 @@ import { analyzeSamples, createMedia } from './media.js'
 import { createSessionTools } from './tools-session.js'
 import { createFactorio } from './factorio.js'
 import { createSearch } from './search.js'
+import { createAsr } from './asr.js'
 import { createSpeech } from './speech.js'
 import { createCatalog } from './voices.js'
 
@@ -104,6 +106,18 @@ const DEFAULT_CONFIG = {
      * keeps it resident. A backend the operator started is never touched.
      */
     idleStopMinutes: 15,
+  },
+  /**
+   * Local speech-to-text backend. The stage app can transcribe in the browser
+   * with a WASM model, but that runs one thread per utterance and reloads the
+   * model every time; a resident FunASR service answers in a few hundred
+   * milliseconds. `backend: 'off'` disables the route.
+   */
+  asr: {
+    backend: 'funasr',
+    baseUrl: 'http://127.0.0.1:9881',
+    device: 'cuda',
+    timeoutMs: 60000,
   },
   /** How many earlier turns a stateless caller may replay. */
   maxHistory: 20,
@@ -1034,6 +1048,7 @@ export function apply(ctx, rawConfig) {
   }
   const catalog = createCatalog({ readState: readSaved, writeState: writeSaved })
   const speech = createSpeech({ config, catalog })
+  const asr = createAsr({ config })
   const factorio = createFactorio({ config, log: message => console.warn(`[airi-bridge] ${message}`), store: { read: readSaved, write: writeSaved } })
 
   /**
@@ -1436,6 +1451,84 @@ export function apply(ctx, rawConfig) {
     const result = await webSearch.search(query, { count })
     return sendJson(res, 200, { query: result.query, results: result.results })
   }))
+
+  mount(`${ROUTE_BASE}/v1/audio/transcriptions`, withCors(async (req, res) => {
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    const type = String(req.headers['content-type'] ?? '')
+    let bytes
+    let filename = 'clip.wav'
+    try {
+      if (type.includes('multipart/form-data')) {
+        // Node's undici parses the multipart body straight off the request stream.
+        const request = new Request('http://127.0.0.1/transcribe', {
+          method: 'POST',
+          headers: req.headers,
+          body: Readable.toWeb(req),
+          duplex: 'half',
+        })
+        const form = await request.formData()
+        const file = form.get('file') ?? form.get('audio')
+        if (file === null || typeof file === 'string')
+          return sendJson(res, 400, { ok: false, error: 'multipart-body-needs-a-file-field' })
+        bytes = Buffer.from(await file.arrayBuffer())
+        if (typeof file.name === 'string' && file.name !== '')
+          filename = file.name
+      }
+      else {
+        const body = await readBody(req, 32 * 1024 * 1024)
+        const encoded = String(body?.audio_base64 ?? body?.audio ?? '')
+        if (encoded === '')
+          return sendJson(res, 400, { ok: false, error: 'body-needs-audio_base64' })
+        bytes = Buffer.from(encoded, 'base64')
+        if (typeof body?.filename === 'string' && body.filename !== '')
+          filename = body.filename
+      }
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error?.message ?? String(error) })
+    }
+    if (bytes.length === 0)
+      return sendJson(res, 400, { ok: false, error: 'empty-audio' })
+    try {
+      const result = await asr.transcribe(bytes, { filename })
+      return sendJson(res, 200, { text: result.text, ms: result.ms })
+    }
+    catch (error) {
+      return sendJson(res, error?.status ?? 500, { ok: false, error: error?.message ?? String(error) })
+    }
+  }))
+
+  mount(`${ROUTE_BASE}/panel/asr`, async (req, res) => {
+    if (req.method === 'GET') {
+      const health = await asr.health()
+      return sendJson(res, 200, { ok: true, config: config.asr, health, command: config.asr.startCommand ?? '' })
+    }
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    if (typeof body?.baseUrl === 'string' || typeof body?.device === 'string' || typeof body?.backend === 'string' || typeof body?.startCommand === 'string') {
+      saved = saveState(config, {
+        ...saved,
+        asr: {
+          ...saved.asr,
+          ...(typeof body?.baseUrl === 'string' ? { baseUrl: body.baseUrl.trim() } : {}),
+          ...(typeof body?.device === 'string' ? { device: body.device.trim() } : {}),
+          ...(typeof body?.backend === 'string' ? { backend: body.backend.trim() } : {}),
+          ...(typeof body?.startCommand === 'string' ? { startCommand: body.startCommand.trim() } : {}),
+        },
+      })
+      Object.assign(config.asr, saved.asr)
+    }
+    const health = await asr.health()
+    sendJson(res, 200, { ok: true, config: config.asr, health })
+  })
 
   mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(async (req, res) => {
     if (req.method === 'POST') {

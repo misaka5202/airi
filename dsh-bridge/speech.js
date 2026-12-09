@@ -200,6 +200,51 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     return { body: result.body, contentType: result.contentType, voice: resolved }
   }
 
+  /**
+   * Stream one synthesis.
+   *
+   * GPT-SoVITS answers `streaming_mode` as a WAV header followed by raw PCM
+   * chunks, so the caller can start playing before the sentence ends. Level 3
+   * trades a little quality for the fastest first chunk.
+   */
+  async function stream({ input, voice, textLang, promptLang }) {
+    const { enabled, baseUrl, timeoutMs = 60000 } = backend()
+    if (!enabled)
+      throw Object.assign(new Error('tts backend disabled'), { status: 503 })
+    let resolved = await catalog.resolve(voice)
+    if (!resolved)
+      resolved = await catalog.resolve('default')
+    if (!resolved)
+      throw Object.assign(new Error('voice not found'), { status: 400 })
+    if (!resolved.refAudioPath)
+      throw Object.assign(new Error('voice needs a reference audio file; download the model and set its paths in the panel'), { status: 400 })
+    await ensureWeights(baseUrl, resolved, fetchImpl)
+
+    const body = {
+      text: String(input ?? ''),
+      text_lang: textLang === 'auto' ? 'auto' : (textLang ?? 'auto'),
+      ref_audio_path: resolved.refAudioPath,
+      prompt_text: resolved.promptText ?? '',
+      prompt_lang: promptLang === 'auto' ? (resolved.promptLang ?? 'auto') : (promptLang ?? 'auto'),
+      text_split_method: SPLIT_METHOD,
+      batch_size: 1,
+      media_type: 'wav',
+      streaming_mode: 3,
+      speed_factor: 1,
+    }
+    const response = await fetchImpl(`${baseUrl}/tts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw Object.assign(new Error(`backend answered HTTP ${response.status}: ${text.slice(0, 300)}`), { status: 502 })
+    }
+    return { stream: response.body, contentType: response.headers.get('content-type') ?? 'audio/wav', voice: resolved }
+  }
+
   /** Load the current voice's weights so the first sentence is not slow. */
   async function warm() {
     const voice = catalog.current()
@@ -212,6 +257,7 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
   return {
     health,
     warm,
+    stream,
     /** Recent syntheses, for diagnosing a slow reply. */
     stats: () => speechStats,
     /** Handler for `POST /v1/audio/speech`. */
@@ -236,7 +282,27 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
           return res.end(JSON.stringify({ error: 'empty input' }))
         }
         const startedAt = Date.now()
+        const wantsStream = body?.stream === true || /[?&]stream=1/u.test(req.url ?? '')
         try {
+          if (wantsStream) {
+            // The first chunk leaves before the sentence finishes, so the app can
+            // start playing while the rest renders.
+            const live = await stream({ input, voice: body?.voice, textLang: body?.text_lang, promptLang: body?.prompt_lang })
+            res.writeHead(200, { 'content-type': live.contentType, 'cache-control': 'no-store' })
+            for await (const chunk of live.stream)
+              res.write(Buffer.from(chunk))
+            res.end()
+            speechStats.push({
+              at: new Date().toISOString(),
+              chars: input.length,
+              bytes: 0,
+              waitMs: startedAt - queuedAt,
+              synthMs: Date.now() - startedAt,
+              streamed: true,
+              text: input.slice(0, 40),
+            })
+            return
+          }
           const result = await synthesize({ input, voice: body?.voice, textLang: body?.text_lang, promptLang: body?.prompt_lang })
           speechStats.push({
             at: new Date().toISOString(),
