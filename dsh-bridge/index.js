@@ -915,7 +915,10 @@ export function apply(ctx, rawConfig) {
     const wantedPort = debugArg ? Number(debugArg.split('=')[1]) : null
     if (wantedPort) {
       const holder = await listenerPid(wantedPort)
-      if (holder !== null)
+      // A restart kills the old window and then asks to start again: the port
+      // outlives the process for a moment, and adopting that corpse leaves the
+      // user with no pet at all.
+      if (holder !== null && isAlive(holder) && holder !== saved.pid)
         return { ok: true, already: true, pid: holder, debugPort: wantedPort }
     }
     if (!app.enabled)
@@ -1223,8 +1226,13 @@ export function apply(ctx, rawConfig) {
         stopPet()
         // The app holds a single-instance lock, so a new launch must wait until the old process is gone.
         const deadline = Date.now() + 15000
-        while (saved.pid && isAlive(saved.pid) && Date.now() < deadline)
+        while (Date.now() < deadline) {
+          const port = saved.airi?.args?.find(arg => arg.startsWith('--remote-debugging-port='))
+          const busy = port ? await listenerPid(Number(port.split('=')[1])) : null
+          if (!(saved.pid && isAlive(saved.pid)) && busy === null)
+            break
           await new Promise((resolve) => setTimeout(resolve, 300))
+        }
         await startPet()
       }
       else
