@@ -2,7 +2,7 @@ import type { SpeechClient } from '../../services/speech/speech-client'
 
 import { nanoid } from 'nanoid'
 import { defineStore, storeToRefs } from 'pinia'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, toValue } from 'vue'
 
 import { useLlmmarkerParser } from '../../composables/llm-marker-parser'
 import { SpeechClient as Speech } from '../../services/speech/speech-client'
@@ -45,7 +45,7 @@ export const useCharacterStore = defineStore('character', () => {
   const sessions = useChatSessionStore()
 
   async function emitTextOutput(text: string) {
-    const speech = new Speech({ sessionId: sessions.activeSessionId, turnId: nanoid() }, 'read-aloud')
+    const speech = new Speech({ sessionId: toValue(sessions.activeSessionId), turnId: nanoid() }, 'read-aloud')
 
     const parser = parserFactory({
       onLiteral: async (literal) => {
@@ -75,7 +75,7 @@ export const useCharacterStore = defineStore('character', () => {
         metadata: options?.metadata,
       }) satisfies CharacterSparkNotifyReaction
 
-      const speech = new Speech({ sessionId: sessions.activeSessionId, turnId: `spark:${sparkEventId}` }, 'notification')
+      const speech = new Speech({ sessionId: toValue(sessions.activeSessionId), turnId: `spark:${sparkEventId}` }, 'notification')
 
       const parser = parserFactory({
         onLiteral: async (literal) => {
