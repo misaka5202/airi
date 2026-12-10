@@ -81,6 +81,15 @@ async function setupMocks() {
     K: 37,
     A: 30,
     Q: 16,
+    Space: 57,
+    Ctrl: 29,
+    CtrlRight: 3613,
+    Shift: 42,
+    ShiftRight: 54,
+    Alt: 56,
+    AltRight: 3640,
+    Meta: 3675,
+    MetaRight: 3676,
   } as const
 
   vi.doMock('uiohook-napi', () => ({
@@ -364,5 +373,43 @@ describe('createUiohookDriver', () => {
     expect(broadcastTriggered).toHaveBeenNthCalledWith(1, 'a', 'down')
     expect(broadcastTriggered).toHaveBeenNthCalledWith(2, 'b', 'down')
     expect(broadcastTriggered).toHaveBeenNthCalledWith(3, 'a', 'up')
+  })
+})
+
+describe('createUiohookDriver modifier tracking', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  it('broadcasts a Ctrl+Shift hold when the OS omits Ctrl from the event flags', async () => {
+    // ROOT CAUSE:
+    //
+    // Windows libuiohook reports `ctrlKey: false` for a key pressed while Ctrl is held, so a predicate that
+    // reads the event flags never matches Ctrl+Shift+Space. The driver must track the modifier keys itself.
+    const m = await setupMocks()
+    const { driver, broadcastTriggered } = m.createDriver({ platform: 'win32' })
+    driver.tryRegister(exampleBinding('ptt', ['ctrl', 'shift'], 'Space'))
+
+    m.fire('keydown', event({ keycode: 29 }))
+    m.fire('keydown', event({ keycode: 42, shiftKey: true }))
+    m.fire('keydown', event({ keycode: 57, shiftKey: true }))
+    m.fire('keyup', event({ keycode: 57 }))
+
+    expect(broadcastTriggered).toHaveBeenNthCalledWith(1, 'ptt', 'down')
+    expect(broadcastTriggered).toHaveBeenNthCalledWith(2, 'ptt', 'up')
+  })
+
+  it('does not match after the modifier is released', async () => {
+    const m = await setupMocks()
+    const { driver, broadcastTriggered } = m.createDriver({ platform: 'win32' })
+    driver.tryRegister(exampleBinding('ptt', ['ctrl'], 'Space'))
+
+    m.fire('keydown', event({ keycode: 29 }))
+    m.fire('keyup', event({ keycode: 29 }))
+    m.fire('keydown', event({ keycode: 57 }))
+
+    expect(broadcastTriggered).not.toHaveBeenCalled()
   })
 })

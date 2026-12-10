@@ -194,6 +194,34 @@ export function createUiohookDriver(options: UiohookDriverOptions): UiohookDrive
     sessionType = process.env.XDG_SESSION_TYPE,
   } = options
   const entries = new Map<string, UiohookEntry>()
+
+  // NOTICE:
+  // libuiohook reports Ctrl in the event flags as `false` on Windows even while Ctrl is held, so a
+  // predicate that trusts `event.ctrlKey` never matches a Ctrl-based hold shortcut such as Ctrl+Shift+Space.
+  // Root cause: the hook fills ctrlKey from its own modifier tracking, which misses Ctrl on Windows.
+  // Source: measured on this machine with uiohook-napi 1.5.5, Ctrl down then Space reported `ctrlKey false`.
+  // Removal condition: when the driver can trust the modifier flags of every platform.
+  /** Modifier keys held right now, tracked from the key stream instead of the event flags. */
+  const heldModifiers = new Set<number>()
+
+  const MODIFIER_KEYCODES: ReadonlyArray<readonly [keyof Pick<UiohookKeyboardEvent, 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, readonly number[]]> = [
+    ['ctrlKey', [UiohookKey.Ctrl, UiohookKey.CtrlRight]],
+    ['shiftKey', [UiohookKey.Shift, UiohookKey.ShiftRight]],
+    ['altKey', [UiohookKey.Alt, UiohookKey.AltRight]],
+    ['metaKey', [UiohookKey.Meta, UiohookKey.MetaRight]],
+  ]
+
+  /** Adds the tracked modifiers to an event, so the flags are true whenever the key is physically held. */
+  function withHeldModifiers(event: UiohookKeyboardEvent): UiohookKeyboardEvent {
+    let patch: Partial<UiohookKeyboardEvent> | undefined
+    for (const [flag, keycodes] of MODIFIER_KEYCODES) {
+      if (event[flag] || !keycodes.some(keycode => heldModifiers.has(keycode)))
+        continue
+      patch ??= {}
+      patch[flag] = true
+    }
+    return patch ? { ...event, ...patch } : event
+  }
   let started = false
   let listenersInstalled = false
 
@@ -237,8 +265,15 @@ export function createUiohookDriver(options: UiohookDriverOptions): UiohookDrive
   }
 
   function onKeydown(event: UiohookKeyboardEvent): void {
+    for (const [, keycodes] of MODIFIER_KEYCODES) {
+      if (keycodes.includes(event.keycode)) {
+        heldModifiers.add(event.keycode)
+        break
+      }
+    }
+    const effective = withHeldModifiers(event)
     for (const entry of entries.values()) {
-      if (!entry.predicate(event))
+      if (!entry.predicate(effective))
         continue
       // Auto-repeat suppression: OS may deliver repeated keydown
       // while the key stays physically held. Emit one `down` per
@@ -251,6 +286,8 @@ export function createUiohookDriver(options: UiohookDriverOptions): UiohookDrive
   }
 
   function onKeyup(event: UiohookKeyboardEvent): void {
+    // A released modifier must fall out of the tracked set before the next key arrives.
+    heldModifiers.delete(event.keycode)
     // NOTICE:
     // Match keyup by keycode alone; modifier flags may be released
     // before the main key (e.g. Cmd released before K), in which case
