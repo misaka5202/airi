@@ -2355,6 +2355,15 @@ export function apply(ctx, rawConfig) {
 
   attemptListen(config.port, 0)
 
+  // Warm the speech service once at boot. The first utterance after a restart
+  // otherwise waits for the weights while the player is already talking, which
+  // looks like a broken microphone.
+  if (String(config.asr.startCommand ?? '').trim() !== '' && (config.asr.backend ?? 'funasr') !== 'off') {
+    setTimeout(() => {
+      ensureAsr(45000).catch(error => log(`[airi-bridge] cannot warm the ASR service: ${error?.message ?? error}`))
+    }, 2500).unref?.()
+  }
+
   ctx.effect(() => () => {
     try {
       server.closeAllConnections?.()
