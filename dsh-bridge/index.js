@@ -2364,6 +2364,21 @@ export function apply(ctx, rawConfig) {
     }, 2500).unref?.()
   }
 
+  // Synthesis is the longer of the two cold starts, and its cost lands right
+  // after the first reply, which reads as the pet ignoring the player.
+  if (ttsStartCommand() !== '' && config.tts.backend !== 'off') {
+    setTimeout(async () => {
+      try {
+        const health = await speech.health()
+        if (!health?.reachable)
+          await ensureTtsWithin(90000)
+      }
+      catch (error) {
+        log(`[airi-bridge] cannot warm the speech service: ${error?.message ?? error}`)
+      }
+    }, 4000).unref?.()
+  }
+
   ctx.effect(() => () => {
     try {
       server.closeAllConnections?.()
