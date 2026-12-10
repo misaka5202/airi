@@ -1195,7 +1195,8 @@ export function apply(ctx, rawConfig) {
       return await ttsStarting
     ttsStarting = (async () => {
       try {
-        const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true })
+        // On Windows `detached: true` gives the child its own console window, so a
+        const child = spawn(command, { shell: true, stdio: 'ignore', windowsHide: true })
         child.unref()
         ttsChild = child
         console.info(`[airi-bridge] starting the TTS backend: ${command}`)
@@ -1269,7 +1270,7 @@ export function apply(ctx, rawConfig) {
     asrStartAt = Date.now()
     asrStartJob = (async () => {
       try {
-        const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
+        const child = spawn(command, { shell: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
         child.unref()
       }
       catch (error) {

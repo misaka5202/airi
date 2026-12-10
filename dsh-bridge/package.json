@@ -1,6 +1,6 @@
 {
   "name": "@airi-dsh/bridge",
-  "version": "0.7.23",
+  "version": "0.7.24",
   "description": "OpenAI-compatible bridge that serves the DeepSeek Harness model to an AIRI stage app, with no client-side model configuration.",
   "type": "module",
   "license": "MIT",
