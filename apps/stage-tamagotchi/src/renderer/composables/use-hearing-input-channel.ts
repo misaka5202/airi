@@ -4,10 +4,18 @@ import type { Ref } from 'vue'
 import { hearingInputChannelName } from '@proj-airi/stage-shared'
 import { useStreamingTranscriptionInput } from '@proj-airi/stage-ui/composables/use-streaming-transcription-input'
 import { useBroadcastChannel } from '@vueuse/core'
-import { watch } from 'vue'
+import { toValue, watch } from 'vue'
 
-/** Applies cross-window Hearing updates to one editable chat input. */
-export function useHearingInputChannel(input: Ref<string>) {
+/**
+ * Applies cross-window Hearing updates to one editable chat input.
+ *
+ * The transcript is always mirrored to the caption overlay. Whether it also
+ * lands in the composer is the host's choice: with the presence overlay off, a
+ * draft box in a transparent window is noise, and the caption line already
+ * shows the same words.
+ */
+export function useHearingInputChannel(input: Ref<string>, options: { mirrorToInput?: boolean | Ref<boolean> } = {}) {
+  const shouldMirror = () => toValue(options.mirrorToInput ?? true)
   const streamingInput = useStreamingTranscriptionInput(input)
   // The caption overlay is the only place the speaker's words are shown while the
   // microphone is open, so every transcript update is mirrored there.
@@ -31,7 +39,8 @@ export function useHearingInputChannel(input: Ref<string>) {
         streamingInput.clear()
 
       activeSourceId = event.sourceId
-      streamingInput.replace(event.text)
+      if (shouldMirror())
+        streamingInput.replace(event.text)
       postCaption({ type: 'caption-speaker', text: event.text })
       return
     }
@@ -39,7 +48,8 @@ export function useHearingInputChannel(input: Ref<string>) {
     if (event.sourceId !== activeSourceId)
       return
 
-    streamingInput.clear()
+    if (shouldMirror())
+      streamingInput.clear()
     activeSourceId = undefined
     postCaption({ type: 'caption-speaker', text: '' })
   })

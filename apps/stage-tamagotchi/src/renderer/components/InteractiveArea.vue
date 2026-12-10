@@ -252,7 +252,10 @@ const {
   selectReply,
 } = composer
 const { accept: imageAccept, addFiles: handleFilePaste, selectFiles: handleFileSelect, error: imageError, pending: pendingImages } = useChatImages(composer, () => activeSessionId.value)
-useHearingInputChannel(messageInput)
+// With the presence overlay off, the recognised words belong on the caption line,
+// not in a draft box floating over the desktop.
+const presenceOverlay = useLocalStorage('settings/hearing/presence-overlay', 'on')
+useHearingInputChannel(messageInput, { mirrorToInput: computed(() => presenceOverlay.value === 'on') })
 const { openImagePreview } = journalPreviewStore
 const DOUBLE_ENTER_INTERVAL_MS = 300
 const TRAILING_NEWLINES_REGEX = /[\r\n]+$/

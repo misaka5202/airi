@@ -20,7 +20,7 @@ describe('useHearingInputChannel', () => {
   beforeEach(() => {
     data = shallowRef<HearingInputChannelEvent>()
     broadcastChannelMock.useBroadcastChannel.mockReset()
-    broadcastChannelMock.useBroadcastChannel.mockReturnValue({ data })
+    broadcastChannelMock.useBroadcastChannel.mockReturnValue({ data, post: vi.fn() })
   })
 
   it('listens on the shared Hearing input channel', () => {
@@ -46,6 +46,20 @@ describe('useHearingInputChannel', () => {
     data.value = { operation: 'clear', sourceId: 'utterance-1' }
     await nextTick()
     expect(input.value).toBe('manual note')
+  })
+
+  it('keeps the composer empty when the presence overlay is off', async () => {
+    const input = ref('')
+    const channel = { data, post: vi.fn() }
+    broadcastChannelMock.useBroadcastChannel.mockReturnValue(channel)
+    useHearingInputChannel(input, { mirrorToInput: false })
+
+    data.value = { operation: 'replace', sourceId: 'utterance-1', text: '你好' }
+    await nextTick()
+
+    // The words belong on the caption line, not in a draft box.
+    expect(input.value).toBe('')
+    expect(channel.post).toHaveBeenCalledWith({ type: 'caption-speaker', text: '你好' })
   })
 
   it('ignores stale cleanup after a new Provider utterance starts', async () => {

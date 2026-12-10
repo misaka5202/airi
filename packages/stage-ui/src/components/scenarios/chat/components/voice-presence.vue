@@ -125,7 +125,7 @@ watch(view, (next, previous) => {
  * speaker's words where the character's speech already appears.
  * `settings/hearing/presence-overlay` = `off` hides every voice presence view.
  */
-const presenceOverlay = useLocalStorage('settings/hearing/presence-overlay', 'on')
+const presenceOverlay = useLocalStorage('settings/hearing/presence-overlay', 'off')
 const shown = computed<VoicePresenceView>(() => {
   if (presenceOverlay.value === 'off')
     return 'hidden'
@@ -136,13 +136,17 @@ watch(shown, value => emit('shownChange', value), { flush: 'post' })
 // With the pill hidden, the caption overlay becomes the only feedback, so the
 // microphone state is posted there instead of a floating card.
 const { post: postCaption } = useBroadcastChannel<CaptionChannelEvent, CaptionChannelEvent>({ name: 'airi-caption-overlay' })
-watch([presenceOverlay, view], ([overlay, current]) => {
+watch([presenceOverlay, view, () => liveInput.value?.text ?? ''], ([overlay, current, text]) => {
   if (overlay !== 'off')
     return
-  if (current === 'capsule')
-    postCaption({ type: 'caption-speaker', text: t('stage.chat.voice-draft.listening') })
-  else if (current === 'hidden')
+  if (current === 'hidden') {
     postCaption({ type: 'caption-speaker', text: '' })
+    return
+  }
+  // The words the microphone heard belong on the caption line. Showing the pill
+  // text instead left the player unable to tell what was recognised.
+  const spoken = String(text ?? '').trim()
+  postCaption({ type: 'caption-speaker', text: spoken === '' ? t('stage.chat.voice-draft.listening') : spoken })
 }, { flush: 'post' })
 
 const characterName = computed(() => {
