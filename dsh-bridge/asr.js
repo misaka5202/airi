@@ -96,5 +96,26 @@ export function createAsr({ config, fetchImpl = fetch }) {
     return { text: String(payload?.text ?? ''), ms: payload?.ms ?? null }
   }
 
-  return { backend, health, transcribe }
+  /**
+   * Wait for the service to finish loading its weights.
+   *
+   * A cold service binds its port first and then loads for half a minute.
+   * Answering "unreachable" in that window shows the player a red toast for what
+   * is really a slow start, so callers wait instead.
+   */
+  async function waitReady(budgetMs = 45000) {
+    const deadline = Date.now() + budgetMs
+    let last = await health()
+    while (Date.now() < deadline) {
+      if (last.reachable && last.ready !== false)
+        return last
+      if (last.reason === 'refused' || last.enabled === false)
+        return last
+      await new Promise(resolve => setTimeout(resolve, 700))
+      last = await health()
+    }
+    return last
+  }
+
+  return { backend, health, transcribe, waitReady }
 }

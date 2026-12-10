@@ -1646,10 +1646,21 @@ export function apply(ctx, rawConfig) {
     try {
       // A cold service starts once and answers a few seconds later; the route
       // gives it a short window instead of failing the first utterance.
-      const ready = await ensureAsr(20000)
-      if (!ready.reachable) {
-        recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, error: 'asr-unreachable' })
-        return sendJson(res, 503, { ok: false, error: 'asr-unreachable', baseUrl: ready.baseUrl })
+      const started = await ensureAsr(20000)
+      // `reachable` only means the socket answered. The weights are still loading
+      // for the first half minute, and reporting that as unreachable turns a slow
+      // start into a red toast in the pet.
+      const ready = started.reachable && started.ready === false
+        ? await asr.waitReady(45000)
+        : started
+      if (!ready.reachable || ready.ready === false) {
+        recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, error: ready.ready === false ? 'asr-loading' : 'asr-unreachable' })
+        return sendJson(res, 503, {
+          ok: false,
+          error: ready.ready === false ? 'asr-loading' : 'asr-unreachable',
+          baseUrl: ready.baseUrl,
+          retryAfterMs: ready.ready === false ? 5000 : 0,
+        })
       }
       const result = await asr.transcribe(bytes, { filename })
       recordAsr({ bytes: bytes.length, ms: Date.now() - startedAt, filename, text: result.text })
