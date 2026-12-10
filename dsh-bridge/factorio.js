@@ -95,6 +95,22 @@ export function createFactorio({ config, log, store }) {
     return settings.enabled !== false && base !== ''
   }
 
+  /**
+   * Turns a transport failure into the next step the caller can take.
+   *
+   * The RCON bridge reports a dropped socket two ways: as a fetch rejection and
+   * as a 4xx body whose detail carries the raw winsock text. Both mean the same
+   * thing to anyone reading it, so both get the same sentence.
+   */
+  function explain(detail, error) {
+    const disconnected = /forcibly closed|ECONNREFUSED|fetch failed|socket hang up|ECONNRESET/iu.test(detail)
+    if (disconnected)
+      return 'the Factorio bridge is not connected: start the game, then restart factorio-rcon-api'
+    if (error?.name === 'TimeoutError')
+      return 'the game did not answer in time'
+    return detail
+  }
+
   async function rawCommand(input, timeoutMs = REQUEST_TIMEOUT_MS) {
     if (!enabled())
       return { ok: false, error: 'the Factorio bridge is disabled' }
@@ -113,7 +129,7 @@ export function createFactorio({ config, log, store }) {
       const body = await response.json().catch(() => null)
       if (!response.ok) {
         const detail = body?.errors?.[0]?.detail ?? `HTTP ${response.status}`
-        return { ok: false, error: detail }
+        return { ok: false, error: explain(detail) }
       }
 
       return { ok: true, output: typeof body?.output === 'string' ? body.output : '' }
@@ -121,13 +137,7 @@ export function createFactorio({ config, log, store }) {
     catch (error) {
       log?.(`[factorio] command failed: ${error?.message ?? error}`)
       const detail = String(error?.message ?? error)
-      // A closed socket and an idle bridge look the same to a caller, and the
-      // raw winsock text tells it nothing about what to do next.
-      const disconnected = /forcibly closed|ECONNREFUSED|fetch failed|socket hang up|ECONNRESET/iu.test(detail)
-      const message = disconnected
-        ? 'the Factorio bridge is not connected: start the game, then restart factorio-rcon-api'
-        : error?.name === 'TimeoutError' ? 'the game did not answer in time' : detail
-      return { ok: false, error: message }
+      return { ok: false, error: explain(detail, error) }
     }
   }
 

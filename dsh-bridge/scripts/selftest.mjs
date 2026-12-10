@@ -235,6 +235,17 @@ check('a missing backend is reported', [502, 503].includes(noBackend.status), `$
 const voicesUnknown = await fetch(`${base}/panel/voices?source=nope`)
 check('an unknown voice source is rejected', voicesUnknown.status === 400, String(voicesUnknown.status))
 
+
+// A real screenshot is megabytes of base64. The default 256 KB body limit used
+// to reset the connection, so screen awareness silently saw nothing.
+const bigImage = Buffer.alloc(900 * 1024, 7).toString('base64')
+const bigOcr = await fetch(`${base}/ocr/v1/chat/completions`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ model: 'dsh-ocr', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${bigImage}` } }] }] }),
+})
+check('a megabyte screenshot is accepted', bigOcr.status === 200, String(bigOcr.status))
+
 for (const dispose of disposers)
   dispose()
 

@@ -100,3 +100,22 @@ console.log('PASS reports reachability')
 
 server.close()
 console.log('\nfactorio: all checks passed')
+
+// A dropped RCON socket reaches the caller as raw winsock text, either as a
+// rejected fetch or as a 4xx body. Both must name the next step instead.
+fail = true
+reply = { output: '' }
+const raw = await factorio.command('/c print(1)')
+assert.equal(raw.ok, false)
+assert.ok(raw.error, 'a failed command must carry an error')
+
+const mapped = createFactorio({
+  config: { factorio: { enabled: true, rconUrl: 'http://127.0.0.1:1' } },
+  log: () => {},
+})
+const dropped = await mapped.command('/c print(1)')
+assert.equal(dropped.ok, false)
+assert.match(dropped.error, /Factorio bridge is not connected/u, `unexpected: ${dropped.error}`)
+
+fail = false
+

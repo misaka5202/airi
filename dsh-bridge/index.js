@@ -80,6 +80,9 @@ function versionDrift() {
 }
 
 const MAX_BODY_BYTES = 256 * 1024
+// A base64 screenshot is megabytes, not kilobytes. The small default suits the
+// control-plane JSON, so the image routes raise it instead of truncating.
+const IMAGE_BODY_BYTES = 16 * 1024 * 1024
 
 /** Origins the stage app runs on in development and in a preview build. */
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -2099,7 +2102,15 @@ export function apply(ctx, rawConfig) {
       }
       if (req.method !== 'POST')
         return sendJson(res, 405, { ok: false, error: 'method-not-allowed' }, cors)
-      const body = await readBody(req).catch(() => ({}))
+      let body
+      try {
+        body = await readBody(req, IMAGE_BODY_BYTES)
+      }
+      catch (error) {
+        // The 256 KB default dropped every real screenshot, and the caller saw a
+        // reset instead of a reason.
+        return sendJson(res, error?.message === 'body-too-large' ? 413 : 400, { ok: false, error: error?.message ?? String(error) }, cors)
+      }
       const messages = Array.isArray(body?.messages) ? body.messages : []
       const pictures = []
       for (const message of messages) {
@@ -2146,7 +2157,7 @@ export function apply(ctx, rawConfig) {
           image = await readRaw(req)
         }
         else {
-          const body = await readBody(req)
+          const body = await readBody(req, IMAGE_BODY_BYTES)
           image = typeof body?.image === 'string' ? Buffer.from(body.image, 'base64') : Buffer.alloc(0)
         }
       }
