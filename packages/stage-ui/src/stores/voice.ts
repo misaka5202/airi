@@ -55,6 +55,11 @@ const VOICE_REPHRASE_TIMEOUT_MS = 10_000
 // Shortened from 800/3000: the three second grace made her wait before she even started thinking.
 const VOICE_END_SILENCE = { pauseMs: 500, graceMs: 1200 } as const
 
+/** Timing probe: shows whether the chat streams text into speech or dumps it at the end. */
+function traceSpeech(event: string, detail?: unknown) {
+  console.warn(`[voice-trace] ${new Date().toISOString().slice(11, 23)} ${event}`, detail ?? '')
+}
+
 /** Application wiring owns presentation and durable chat adapters. The controller owns voice lifecycles. */
 export const useVoiceStore = defineStore('voice', () => {
   const devices = useSettingsAudioDevice()
@@ -517,6 +522,7 @@ export const useVoiceStore = defineStore('voice', () => {
           if (opened.has(key))
             return { status: producers.has(key) ? 'accepted' : 'closed' }
 
+          traceSpeech('open', { purpose: body.purpose, key })
           opened.add(key)
           const speech = getResponse(body.turn).response.openSpeech({ purpose: body.purpose })
           producers.set(key, speech)
@@ -535,7 +541,9 @@ export const useVoiceStore = defineStore('voice', () => {
           return { status: 'closed' }
 
         switch (body.type) {
-          case 'text': return speech.write(body.value)
+          case 'text':
+            traceSpeech('text', { chars: body.value.length, head: body.value.slice(0, 24) })
+            return speech.write(body.value)
           case 'special':
             speech.special(body.value)
             break
@@ -543,6 +551,7 @@ export const useVoiceStore = defineStore('voice', () => {
             speech.flush()
             break
           case 'end':
+            traceSpeech('end')
             speech.end()
             break
           case 'cancel':
