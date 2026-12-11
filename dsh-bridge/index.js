@@ -491,9 +491,9 @@ function stateFileOf(config) {
   return join(dir, 'state.json')
 }
 
-function loadState(config) {
+export function loadState(config) {
   const file = stateFileOf(config)
-  const empty = { model: config.model, pid: null, airi: null, voices: [], currentVoice: '', ttsStart: '', voicesDir: '', proxy: '', ffmpeg: '', updatedAt: null }
+  const empty = { model: config.model, asr: {}, pid: null, airi: null, voices: [], currentVoice: '', ttsStart: '', voicesDir: '', proxy: '', ffmpeg: '', updatedAt: null }
   try {
     if (!existsSync(file))
       return empty
@@ -502,6 +502,8 @@ function loadState(config) {
       model: typeof parsed?.model === 'string' ? parsed.model : empty.model,
       pid: Number.isInteger(parsed?.pid) ? parsed.pid : null,
       airi: parsed?.airi && typeof parsed.airi === 'object' ? parsed.airi : null,
+      // The recognizer launcher lives here; dropping it made every restart deaf.
+      asr: parsed?.asr && typeof parsed.asr === 'object' ? parsed.asr : {},
       voices: Array.isArray(parsed?.voices) ? parsed.voices : [],
       currentVoice: typeof parsed?.currentVoice === 'string' ? parsed.currentVoice : '',
       ttsStart: typeof parsed?.ttsStart === 'string' ? parsed.ttsStart : '',
@@ -539,7 +541,7 @@ function saveState(config, next) {
 /**
  * Copies the persisted recognizer settings into the live config.
  *
- *  returns the saved slice, but nothing merged it back before the boot
+ * `loadState` returns the saved slice, but nothing merged it back before the boot
  * warm-up, so a restart always started with an empty launcher.
  */
 export function applySavedAsr(config, saved) {
@@ -1309,8 +1311,14 @@ export function apply(ctx, rawConfig) {
     if (!health?.enabled || health.reachable)
       return health
     const command = ttsStartCommand()
-    if (command === '')
-      return health
+    // Recognition and synthesis share one process, so an empty synthesizer
+    // launcher means the recognizer launcher is the only way to bring speech up.
+    // Without this the panel's start button and the idle restart do nothing.
+    if (command === '') {
+      if (String(config.asr.startCommand ?? '').trim() === '')
+        return health
+      return await ensureAsr(90000)
+    }
     if (ttsStarting)
       return await ttsStarting
     ttsStarting = (async () => {
