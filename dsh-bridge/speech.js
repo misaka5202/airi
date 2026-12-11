@@ -18,7 +18,7 @@ const loadedWeights = new Set()
 const CONCURRENCY = 1
 
 /** Longest a single synthesis may hold the slot. The test suite shortens it. */
-const TASK_TIMEOUT_MS = Number(process.env.AIRI_BRIDGE_SPEECH_SLOT_MS ?? '') || 150000
+const TASK_TIMEOUT_MS = Number(process.env.AIRI_BRIDGE_SPEECH_SLOT_MS ?? '') || 60000
 
 /** Recent syntheses with their latency, newest last. */
 const speechStats = []
@@ -296,9 +296,23 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
             // start playing while the rest renders.
             const live = await stream({ input, voice: body?.voice, textLang: body?.text_lang, promptLang: body?.prompt_lang })
             res.writeHead(200, { 'content-type': live.contentType, 'cache-control': 'no-store' })
-            for await (const chunk of live.stream)
-              res.write(Buffer.from(chunk))
-            res.end()
+            // A player that closes must not hold the only synthesis slot: without
+            // this the loop keeps waiting on a socket nobody reads, and every
+            // later sentence queues behind it until the slot timer fires.
+            let gone = false
+            res.on('close', () => { gone = true })
+            const deadline = setTimeout(() => { gone = true }, backend().timeoutMs ?? 60000)
+            try {
+              for await (const chunk of live.stream) {
+                if (gone)
+                  break
+                res.write(Buffer.from(chunk))
+              }
+            }
+            finally {
+              clearTimeout(deadline)
+              res.end()
+            }
             speechStats.push({
               at: new Date().toISOString(),
               chars: input.length,
