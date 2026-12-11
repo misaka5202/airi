@@ -52,7 +52,8 @@ const VOICE_REPHRASE_TIMEOUT_MS = 10_000
  *   The judge ends a finished message at the pause, so only an unfinished or unjudged message waits for the grace.
  */
 // A pause ends a turn. 1.2 s made every sentence feel laggy; 0.8 s still leaves room to breathe.
-const VOICE_END_SILENCE = { pauseMs: 800, graceMs: 3000 } as const
+// Shortened from 800/3000: the three second grace made her wait before she even started thinking.
+const VOICE_END_SILENCE = { pauseMs: 500, graceMs: 1200 } as const
 
 /** Application wiring owns presentation and durable chat adapters. The controller owns voice lifecycles. */
 export const useVoiceStore = defineStore('voice', () => {

@@ -83,7 +83,7 @@ async function speak(text: string) {
     return
   }
 
-  void voice.finishResponse(turn).then(() => {
+  await voice.finishResponse(turn).then(() => {
     if (speakingTurn !== turn)
       return
     speakingTurn = undefined
@@ -94,18 +94,57 @@ async function speak(text: string) {
   })
 }
 
+/**
+ * Sentences are queued the moment they are complete. Waiting for `done` made the
+ * first word arrive after the whole answer had been generated, which is the lag
+ * the user feels right after they stop talking.
+ */
+let pendingText = ''
+let speakChain: Promise<unknown> = Promise.resolve()
+
+function queueSpeak(text: string) {
+  const chunk = spokenText(text)
+  if (!chunk)
+    return
+  lastText.value = chunk
+  speakChain = speakChain.then(() => speak(chunk)).catch(() => {})
+}
+
+function flushSentences(final = false) {
+  const terminators = new Set(['。', '！', '？', '!', '?', '…', '；', ';', String.fromCharCode(10)])
+  const sentences = []
+  let cursor = 0
+  for (let index = 0; index < pendingText.length; index += 1) {
+    if (!terminators.has(pendingText[index]))
+      continue
+    const piece = pendingText.slice(cursor, index + 1)
+    if (piece.trim())
+      sentences.push(piece)
+    cursor = index + 1
+  }
+  const rest = pendingText.slice(cursor)
+  pendingText = final ? '' : rest
+  if (final && rest.trim())
+    sentences.push(rest)
+  for (const sentence of sentences)
+    queueSpeak(sentence)
+}
+
 function applyFrame(frame: StreamFrame) {
   if (frame.type === 'hello' || frame.type === 'state') {
     state.value = normalizeState(frame.state)
     return
   }
+  if (frame.type === 'delta') {
+    pendingText += frame.text ?? ''
+    flushSentences()
+    return
+  }
   if (frame.type === 'done') {
     state.value = 'idle'
-    const text = spokenText(frame.text)
-    if (text) {
-      lastText.value = text
-      void speak(text)
-    }
+    if (!pendingText)
+      pendingText = frame.text ?? ''
+    flushSentences(true)
     return
   }
   if (frame.type === 'cut') {
