@@ -31,6 +31,7 @@ import { corsHeaders, createChatCompletions, createModels, isLoopbackOrigin, run
 import { createSessionService } from './session.js'
 import { analyzeSamples, createMedia } from './media.js'
 import { createSessionTools } from './tools-session.js'
+import { snapshot as observeSnapshot } from './observe.js'
 import { createFactorio } from './factorio.js'
 import { createSearch } from './search.js'
 import { createAsr } from './asr.js'
@@ -845,6 +846,26 @@ export function apply(ctx, rawConfig) {
     })
   })
 
+  /**
+   * Ambient, read-only observation. The pet polls this to know what changed on
+   * the machine lately: files with fresh mtimes, processes started recently and
+   * whatever is on the clipboard. Results are cached because the PowerShell
+   * probe costs a few seconds.
+   */
+  let observeCache = { at: 0, value: null }
+  mount(`${ROUTE_BASE}/observe/snapshot`, async (req, res) => {
+    const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+    const horizon = Math.min(1440, Math.max(10, Number(query.get('horizon')) || 240))
+    const fresh = query.get('fresh') === '1'
+    if (!fresh && observeCache.value && Date.now() - observeCache.at < 30_000) {
+      sendJson(res, 200, { ok: true, cached: true, ...observeCache.value })
+      return
+    }
+    const value = await observeSnapshot({ horizon })
+    observeCache = { at: Date.now(), value }
+    sendJson(res, 200, { ok: true, cached: false, ...value })
+  })
+
   mount(`${ROUTE_BASE}/models`, (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -1287,6 +1308,23 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /**
+   * Brings the speech service up when a client connects.
+   *
+   * The pet asks for `/health` first, so this hook makes the recognizer start with
+   * the pet instead of with the first utterance. The start cooldown inside
+   * `ensureAsr` keeps a polling client from spawning a second copy.
+   */
+  const warmAsrOnConnect = () => {
+    if ((config.asr.backend ?? 'funasr') === 'off' || String(config.asr.startCommand ?? '').trim() === '')
+      return
+    asr.health().then((health) => {
+      if (!health.enabled || health.reachable || health.listening)
+        return
+      void ensureAsr(45000).catch(error => log(`[airi-bridge] cannot warm the ASR service: ${error?.message ?? error}`))
+    }).catch(() => {})
+  }
+
   const uiState = () => ({
     ok: true,
     version: PACKAGE_VERSION,
@@ -1702,6 +1740,48 @@ export function apply(ctx, rawConfig) {
     }
     const health = await asr.health()
     sendJson(res, 200, { ok: true, config: config.asr, health })
+  })
+
+  /**
+   * One read for the whole speech stack. The control panel shows both services, and
+   * an empty start command means `autoStart: false`, so the panel can say why a
+   * service stays down instead of implying that it is broken.
+   */
+  mount(`${ROUTE_BASE}/panel/speech`, async (req, res) => {
+    const description = async () => {
+      const [asrHealth, ttsHealth] = await Promise.all([
+        asr.health().catch(error => ({ enabled: false, reachable: false, error: error?.message ?? String(error) })),
+        speech.health().catch(error => ({ enabled: false, reachable: false, error: error?.message ?? String(error) })),
+      ])
+      return {
+        asr: { ...config.asr, autoStart: String(config.asr.startCommand ?? '').trim() !== '', health: asrHealth },
+        tts: { ...config.tts, autoStart: ttsStartCommand() !== '', health: ttsHealth },
+      }
+    }
+    if (req.method === 'GET')
+      return sendJson(res, 200, { ok: true, ...(await description()) })
+    if (req.method !== 'POST')
+      return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+    let body
+    try {
+      body = await readBody(req)
+    }
+    catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message })
+    }
+    const next = { ...saved }
+    // The two sections persist differently: recognition keeps its own record, while the
+    // synthesizer stores its launcher in `ttsStart`, which is the field the older panel
+    // endpoint writes and the field `ttsStartCommand()` reads first.
+    if (typeof body?.asr?.startCommand === 'string')
+      next.asr = { ...next.asr, startCommand: body.asr.startCommand.trim() }
+    if (typeof body?.tts?.startCommand === 'string')
+      next.ttsStart = body.tts.startCommand.trim()
+    saved = saveState(config, next)
+    if (next.asr)
+      Object.assign(config.asr, next.asr)
+    config.tts.startCommand = String(saved.ttsStart ?? '').trim()
+    sendJson(res, 200, { ok: true, ...(await description()) })
   })
 
   mount(`${ROUTE_BASE}/v1/audio/speech`, withCors(async (req, res) => {
@@ -2302,6 +2382,7 @@ export function apply(ctx, rawConfig) {
         res.end()
         return
       }
+      warmAsrOnConnect()
       const factorioHealth = await factorio.health()
       return sendJson(res, 200, {
         ok: true,
