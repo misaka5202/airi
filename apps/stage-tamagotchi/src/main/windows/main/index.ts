@@ -20,7 +20,7 @@ import type { FullscreenPlace } from '../shared/fullscreen'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
 
-import { argv } from 'node:process'
+import process, { argv } from 'node:process'
 
 import { useLogg } from '@guiiai/logg'
 import { defineInvoke, defineInvokeHandler } from '@moeru/eventa'
@@ -114,12 +114,20 @@ export async function setupMainWindow(params: {
 
   const mainWindowConfig = getConfig().windows?.find(w => w.title === 'AIRI' && w.tag === 'main')
 
+  // A pet window keeps the size that `AIRI_PET_WINDOW` names, at the corner of the display.
+  // The app otherwise restores the bounds that the last session saved, and its fullscreen mode
+  // would cover the whole desktop.
+  const petWindowSize = (() => {
+    const match = /^(\d{2,5})x(\d{2,5})$/.exec(process.env.AIRI_PET_WINDOW ?? '')
+    return match ? { width: Number(match[1]), height: Number(match[2]) } : undefined
+  })()
+
   const window = new BrowserWindow({
     title: 'AIRI',
-    width: mainWindowConfig?.width ?? 450.0,
-    height: mainWindowConfig?.height ?? 600.0,
-    x: mainWindowConfig?.x,
-    y: mainWindowConfig?.y,
+    width: petWindowSize?.width ?? mainWindowConfig?.width ?? 450.0,
+    height: petWindowSize?.height ?? mainWindowConfig?.height ?? 600.0,
+    x: petWindowSize ? undefined : mainWindowConfig?.x,
+    y: petWindowSize ? undefined : mainWindowConfig?.y,
     show: false,
     icon,
     webPreferences: {
@@ -131,6 +139,8 @@ export async function setupMainWindow(params: {
     // https://github.com/electron/electron/issues/10078#issuecomment-3410164802
     // https://stackoverflow.com/questions/39835282/set-browserwindow-always-on-top-even-other-app-is-in-fullscreen-electron-mac
     type: isMacOS ? 'panel' : undefined,
+    // The pet window never enters the app fullscreen mode, which covers the display.
+    ...(petWindowSize ? { fullscreenable: false } : {}),
     ...transparentWindowConfig(),
   })
 
@@ -167,7 +177,8 @@ export async function setupMainWindow(params: {
   }
 
   function handleNewBounds(newBounds: Rectangle) {
-    if (boundsBeforeFullscreen)
+    // A pet window owns its size, so a resize must not overwrite the preset.
+    if (boundsBeforeFullscreen || petWindowSize)
       return
 
     const config = getConfig()
@@ -232,6 +243,20 @@ export async function setupMainWindow(params: {
   applyPin()
 
   window.on('ready-to-show', () => {
+    if (petWindowSize) {
+      // The pet sits at the bottom right of the work area, and the mouse passes through so
+      // the desktop behind it stays usable. The window covers the whole stage, so a click
+      // anywhere would otherwise land on the overlay.
+      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      const margin = 24
+      window.setBounds({
+        x: area.x + area.width - petWindowSize.width - margin,
+        y: area.y + area.height - petWindowSize.height - margin,
+        width: petWindowSize.width,
+        height: petWindowSize.height,
+      })
+      window.setIgnoreMouseEvents(true, { forward: true })
+    }
     if (!argv.includes('--start-hidden'))
       showWindow(window!)
   })
@@ -353,6 +378,11 @@ export async function setupMainWindow(params: {
     devtoolsWindow: params.devtoolsWindow,
   })
   defineInvokeHandler(fullscreenContext, electronMainWindowEnterFullscreen, () => {
+    // The pet window stays out of the fullscreen mode. Answering with its own bounds keeps
+    // the surface that asked from growing the window over the desktop.
+    if (petWindowSize)
+      return { bounds: window.getBounds(), workArea: screen.getDisplayMatching(window.getBounds()).workArea }
+
     if (!boundsBeforeFullscreen) {
       boundsBeforeFullscreen = window.getBounds()
       fullscreenLog.log('Entering fullscreen mode')
