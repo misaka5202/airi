@@ -56,4 +56,18 @@ if (!process.argv.includes('--asr-only')) {
   launch('pet', ELECTRON, ['apps/stage-tamagotchi', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=9400'], { cwd: REPO, env })
 }
 
+// The app opens its settings surfaces fullscreen, which covers the desktop. Reshape
+// the window once it exists, and keep the caption layer transparent to the mouse.
+const shaper = nodePath.join(REPO, '..', 'scripts', 'pet-window.ps1')
+if (!process.argv.includes('--asr-only') && fs.existsSync(shaper)) {
+  setTimeout(() => {
+    const shaperLog = logStream('pet-window')
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', shaper, '-Mode', 'clickthrough', '-RestoreCaption'], {
+      stdio: ['ignore', shaperLog, shaperLog],
+      windowsHide: true,
+    })
+    child.unref()
+  }, 12000).unref?.()
+}
+
 console.warn(`[start-stack] logs: ${LOG_DIR}`)
