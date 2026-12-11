@@ -42,8 +42,10 @@ function launch(name, command, args, options) {
 }
 
 // Recognition and synthesis share one interpreter and one CUDA context.
-// pythonw keeps it windowless; a console python would open a window.
-const python = 'D:/ai/GPT-SoVITS/.venv/Scripts/pythonw.exe'
+// python.exe with windowsHide and stdio bound to a log file stays windowless.
+// pythonw is not usable here: it leaves sys.stdout as None, so the first tqdm or
+// print in speech_server.py raises and the process exits without any trace.
+const python = 'D:/ai/GPT-SoVITS/.venv/Scripts/python.exe'
 const asrEnv = { ...process.env, PATH: `D:\\ai\\ffmpeg\\bin;${process.env.PATH ?? ''}` }
 
 launch('speech', python, ['-X', 'utf8', nodePath.join(ASR_DIR, 'speech_server.py'), '--host', '127.0.0.1', '--asr-port', '9881', '--tts-port', '9880', '--device', 'cuda'], { cwd: ASR_DIR, env: asrEnv })

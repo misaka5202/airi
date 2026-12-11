@@ -536,6 +536,35 @@ function saveState(config, next) {
  * A launch that already exited can leave the previous file locked on Windows,
  * and a redirection into a locked file makes `cmd` fail before it runs anything.
  */
+/**
+ * Copies the persisted recognizer settings into the live config.
+ *
+ *  returns the saved slice, but nothing merged it back before the boot
+ * warm-up, so a restart always started with an empty launcher.
+ */
+export function applySavedAsr(config, saved) {
+  if (!saved?.asr || typeof saved.asr !== 'object')
+    return config
+  Object.assign(config.asr, saved.asr)
+  return config
+}
+
+/**
+ * Splits a Windows launcher into an executable and its arguments.
+ *
+ * `spawn(command, { shell: true })` cannot handle a quoted executable path: cmd
+ * stops at the closing quote and the trailing `-X utf8` becomes an argument of
+ * nothing. Quoted segments therefore travel through argv instead of the shell.
+ */
+export function parseLauncher(command) {
+  const parts = []
+  const pattern = /"([^"]*)"|(\S+)/g
+  let match
+  while ((match = pattern.exec(String(command ?? ''))) !== null)
+    parts.push(match[1] ?? match[2])
+  return parts
+}
+
 function pickLogFile(stateDir) {
   for (let index = 0; index < 10; index += 1) {
     const candidate = join(stateDir, index === 0 ? 'airi.log' : `airi-${index}.log`)
@@ -757,6 +786,9 @@ export function apply(ctx, rawConfig) {
 
   /** Runtime overrides: the control panel owns these, the config seeds them. */
   let saved = loadState(config)
+  // The launcher the panel saved must reach `config` before the boot warm-up runs,
+  // otherwise a cold start sees an empty command and never spawns the recognizer.
+  applySavedAsr(config, saved)
   const setModel = (model) => {
     saved = saveState(config, { ...saved, model })
     return saved
@@ -1358,7 +1390,19 @@ export function apply(ctx, rawConfig) {
     asrStartAt = Date.now()
     asrStartJob = (async () => {
       try {
-        const child = spawn(command, { shell: true, stdio: 'ignore', windowsHide: true, cwd: dirname(command) })
+        const [file, ...args] = parseLauncher(command)
+        if (!file)
+          return health
+        // The second token is the script, so the service starts in its own folder
+        // and finds its relative weights and voices.
+        const script = args.find(arg => /\.py$/i.test(arg) && !arg.startsWith('-'))
+        const child = spawn(file, args, {
+          stdio: 'ignore',
+          windowsHide: true,
+          cwd: script ? dirname(script) : process.cwd(),
+          detached: false,
+        })
+        child.on('error', error => log(`[airi-bridge] cannot start the ASR service: ${error?.message ?? error}`))
         child.unref()
       }
       catch (error) {
