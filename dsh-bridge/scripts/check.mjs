@@ -11,7 +11,7 @@
 import net from 'node:net'
 import { execFileSync } from 'node:child_process'
 
-const tcp = (port, host = '127.0.0.1') => new Promise<boolean>((resolve) => {
+const tcp = (port, host = '127.0.0.1') => new Promise((resolve) => {
   const socket = net.connect({ port, host })
   const done = (ok) => { socket.destroy(); resolve(ok) }
   socket.setTimeout(1200)
@@ -55,10 +55,27 @@ const health = await httpJson('http://127.0.0.1:5199/health')
 rows.push(['bridge 5199', health?.ok ? `ok ${health.version}` : 'down', health?.model ?? ''])
 
 const asr = await tcp(9881)
-rows.push(['asr 9881', asr ? 'ok' : 'down', asr ? 'paraformer streaming' : 'run ~/.dsh-asr/start-asr.bat'])
-
 const tts = await tcp(9880)
-rows.push(['tts 9880', tts ? 'ok' : 'down', tts ? 'gpt-sovits' : 'run ~/.dsh-asr/start-speech.bat'])
+
+// Recognition and synthesis must share one interpreter. Two pids mean a split
+// launch, which costs a second CUDA context and about a gigabyte of VRAM.
+function listenerPid(port) {
+  try {
+    const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8' })
+    const line = out.split(String.fromCharCode(10)).find(row => row.includes(`:${port}`) && row.includes('LISTENING'))
+    return line ? line.trim().split(/\s+/).pop() : null
+  }
+  catch {
+    return null
+  }
+}
+
+const asrPid = listenerPid(9881)
+const ttsPid = listenerPid(9880)
+rows.push(['speech', asr && tts ? 'ok' : 'down', `asr ${asrPid ?? '-'} / tts ${ttsPid ?? '-'}`])
+if (asrPid && ttsPid && asrPid !== ttsPid)
+  rows.push(['speech split', 'two processes', 'start speech_server.py instead of asr + api_v2'])
+
 
 const electrons = electronProcesses()
 const debugPort = await petDebugPort()
