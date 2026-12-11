@@ -255,7 +255,18 @@ export async function setupMainWindow(params: {
         width: petWindowSize.width,
         height: petWindowSize.height,
       })
-      window.setIgnoreMouseEvents(true, { forward: true })
+      // No forwarding: a forwarded mousemove lets the renderer turn the pass-through off again
+      // as soon as the pointer crosses her, which is exactly what made the overlay swallow clicks.
+      window.setIgnoreMouseEvents(true)
+      // Showing the window and the renderer's own wiring both write the mouse style again, so
+      // the pass-through is asserted on show and kept asserted. Without this the overlay takes
+      // clicks back a second after it appears.
+      const keepPassThrough = () => {
+        if (!window.isDestroyed())
+          window.setIgnoreMouseEvents(true)
+      }
+      window.on('show', keepPassThrough)
+      setInterval(keepPassThrough, 1500).unref?.()
     }
     if (!argv.includes('--start-hidden'))
       showWindow(window!)
