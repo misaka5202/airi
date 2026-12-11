@@ -32,6 +32,7 @@ import { createSessionService } from './session.js'
 import { analyzeSamples, createMedia } from './media.js'
 import { createSessionTools } from './tools-session.js'
 import { snapshot as observeSnapshot } from './observe.js'
+import { createInner } from './inner.js'
 import { createFactorio } from './factorio.js'
 import { createSearch } from './search.js'
 import { createAsr } from './asr.js'
@@ -844,6 +845,72 @@ export function apply(ctx, rawConfig) {
       bridgeBaseUrl: `http://${config.host}:${boundPort}/v1/`,
       persona: config.persona === '' ? null : config.persona,
     })
+  })
+
+  /**
+   * P0 + P1: the inner loop. It diffs two observation snapshots, and every few
+   * minutes asks the same model the chat uses for two sentences about what the
+   * user is doing. It never speaks — the pet reads `/inner/thoughts`.
+   */
+  let modelIdCache = { at: 0, id: null }
+  const resolveBridgeModel = async () => {
+    if (modelIdCache.id && Date.now() - modelIdCache.at < 60_000)
+      return modelIdCache.id
+    try {
+      const list = await fetch(`http://127.0.0.1:${boundPort}${ROUTE_BASE}/models`).then(res => res.json())
+      modelIdCache = { at: Date.now(), id: list?.data?.[0]?.id ?? null }
+      return modelIdCache.id
+    }
+    catch {
+      return null
+    }
+  }
+
+  const inner = createInner({
+    reflectMs: Number(process.env.AIRI_INNER_REFLECT_MS) || 8 * 60_000,
+    pollMs: Number(process.env.AIRI_INNER_POLL_MS) || 60_000,
+    ask: async ({ system, user }) => {
+      const model = await resolveBridgeModel()
+      if (!model)
+        return ''
+      const response = await fetch(`http://127.0.0.1:${boundPort}${ROUTE_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+      })
+      const json = await response.json().catch(() => null)
+      return json?.choices?.[0]?.message?.content ?? ''
+    },
+  })
+  const knownThoughts = inner.load()
+  if (knownThoughts)
+    console.info(`[airi-bridge] restored ${knownThoughts} earlier thoughts`)
+  inner.start()
+  try {
+    ctx.effect(() => () => inner.stop(), 'airi-bridge: inner loop')
+  }
+  catch {}
+
+  mount(`${ROUTE_BASE}/inner/state`, (req, res) => {
+    sendJson(res, 200, { ok: true, ...inner.state() })
+  })
+
+  mount(`${ROUTE_BASE}/inner/thoughts`, (req, res) => {
+    const limit = Math.min(100, Math.max(1, Number(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('limit')) || 20))
+    sendJson(res, 200, { ok: true, thoughts: inner.recent(limit), state: inner.state() })
+  })
+
+  /** Manual poke, useful while tuning the prompt. */
+  mount(`${ROUTE_BASE}/inner/tick`, async (req, res) => {
+    const outcome = await inner.tick()
+    sendJson(res, 200, { ok: true, observed: outcome.observed, thought: outcome.thought, state: inner.state() })
+  })
+
+  /** The stage app reports whether the screen is off, so reflection can lean on disk only. */
+  mount(`${ROUTE_BASE}/inner/screen`, async (req, res) => {
+    const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+    inner.setScreenPaused(query.get('active') === '0')
+    sendJson(res, 200, { ok: true, ...inner.state() })
   })
 
   /**
