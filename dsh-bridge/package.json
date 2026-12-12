@@ -23,6 +23,11 @@
     "README.md",
     "voices.js",
     "speech.js",
+    "asr.js",
+    "observe.js",
+    "inner.js",
+    "timeline.js",
+    "search.js",
     "scripts/speech-slot.test.mjs",
     "scripts/speech-warm.test.mjs",
     "scripts/openai-tools.test.mjs",
@@ -35,10 +40,11 @@
     "scripts/media.test.mjs",
     "scripts/fold.test.mjs",
     "tools-session.js",
-    "scripts/tools.test.mjs"
+    "scripts/tools.test.mjs",
+    "scripts/files-audit.mjs"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js && node --check session.js && node --check media.js && node --check tools-session.js && node --check asr.js && node scripts/version-check.mjs",
+    "check": "node --check index.js && node --check openai.js && node --check client.js && node --check factorio.js && node --check session.js && node --check media.js && node --check tools-session.js && node --check asr.js && node scripts/files-audit.mjs && node scripts/version-check.mjs",
     "build:client": "node scripts/build-client.mjs",
     "test": "node scripts/load.test.mjs && node scripts/selftest.mjs && node scripts/speech-slot.test.mjs && node scripts/speech-warm.test.mjs && node scripts/openai-tools.test.mjs && node scripts/factorio.test.mjs && node scripts/session.test.mjs && node scripts/media.test.mjs && node scripts/fold.test.mjs && node scripts/asr.test.mjs",
     "prepack": "npm run check && npm test"
