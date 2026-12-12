@@ -1128,6 +1128,11 @@ pages:
               preparing: 正在准备唤醒词模型…
               ready: 唤醒词已就绪。
               error: '唤醒词模型不可用：{error}'
+          half-duplex:
+            title: 说话时不打断
+            description: AIRI 说话期间麦克风不传入任何声音。否则她自己的声音和周围的环境音会进入输入，把她的话打断。
+            enabled: 她说话时静音麦克风
+            enabled-description: 关闭后可以插话打断，适合你想随时抢话的场合。
           end-judge:
             title: 说完判定
             description: 你停顿时，对话模型会读取转写文本，判断你是否说完了。如果还没说完，AIRI 会再等 3 秒让你继续说。

@@ -93,6 +93,7 @@ export const moduleSettingsSchemas = {
     rephraseEnabled: v.boolean(),
     endJudgeEnabled: v.boolean(),
     speakerRecognitionEnabled: v.boolean(),
+    halfDuplexEnabled: v.boolean(),
     rephraseProvider: v.string(),
     rephraseModel: v.string(),
   }),

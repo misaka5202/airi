@@ -419,6 +419,12 @@ export const useVoiceStore = defineStore('voice', () => {
         if (held)
           controller.activeInput?.cancel('Another window holds the microphone')
       }),
+      // Half duplex also drops a capture that is already open. A word spoken over the reply must not be
+      // recorded and submitted behind her back, and `acceptSpeech` only stops a capture that has not begun.
+      watch(() => speaking.nowSpeaking, (nowSpeaking) => {
+        if (nowSpeaking && hearing.halfDuplexEnabled)
+          controller.activeInput?.cancel('AIRI started speaking')
+      }, { flush: 'sync' }),
       // The microphone switch ends every input, also dictation in a composer. The input is cancelled, not submitted,
       // because the user turned the microphone off and did not finish speaking.
       // The watcher is synchronous, so the input ends before the device store closes the microphone.
@@ -584,6 +590,34 @@ export const useVoiceStore = defineStore('voice', () => {
     }
   }
 
+  /**
+   * Whether a reply is speaking, held for a short tail.
+   *
+   * `speaking.nowSpeaking` follows the output level, so it drops in the silence between two sentences. Half
+   * duplex must not reopen the input in that gap: the capture would begin and the next sentence would cancel it,
+   * and a word spoken a moment too early would still reach the transcript.
+   */
+  const replySpeaking = shallowRef(false)
+  let replySpeakingTimer: ReturnType<typeof setTimeout> | undefined
+  /** Stops the watcher that drives `replySpeaking`; `stopListening` calls it. */
+  let stopReplyGate: (() => void) | undefined
+
+  function holdReplySpeaking(nowSpeaking: boolean, holdMs: number) {
+    clearTimeout(replySpeakingTimer)
+    replySpeakingTimer = undefined
+    if (nowSpeaking) {
+      replySpeaking.value = true
+      return
+    }
+    if (!replySpeaking.value)
+      return
+    replySpeakingTimer = setTimeout(() => {
+      replySpeaking.value = false
+    }, holdMs)
+    // Node keeps the host alive for a pending timer unless it is unref'd.
+    ;(replySpeakingTimer as { unref?: () => void }).unref?.()
+  }
+
   function startListening(options: Pick<VoiceActivityOptions, 'detectWakeWord' | 'acceptSpeech'> = detectorOptions) {
     if (listening)
       return
@@ -622,7 +656,13 @@ export const useVoiceStore = defineStore('voice', () => {
       enabled: () => !voiceMessages.isRecording && !captureLease.held && (!callActive.value || !callMuted.value),
       silenceMs: () => hearing.endJudgeEnabled ? VOICE_END_SILENCE.pauseMs + VOICE_END_SILENCE.graceMs : VOICE_END_SILENCE.pauseMs,
       // Automatic barge-in requires platform echo cancellation or an external echo classifier.
-      acceptSpeech: options.acceptSpeech ?? (async () => !speaking.nowSpeaking || devices.source.echoCancellation),
+      // Half duplex refuses speech whenever she speaks, even with echo cancellation: the room and her own
+      // voice still reach the microphone, and the input interrupted her in the middle of a reply.
+      acceptSpeech: options.acceptSpeech ?? (async () => {
+        if (replySpeaking.value && hearing.halfDuplexEnabled)
+          return false
+        return !speaking.nowSpeaking || devices.source.echoCancellation
+      }),
       // Wake word mode returns no target, so VAD alone cannot start an input. A wake supplies its own target.
       // A call starts an input on speech in every input mode.
       target: () => sessions.activeSessionId && hearing.configured && (callActive.value || startsInputOnSpeech(hearing.inputMode))
@@ -655,6 +695,9 @@ export const useVoiceStore = defineStore('voice', () => {
         return undefined
       } }, { onError: event => report(event.error) }),
     ]
+
+    // Half duplex holds the gate across the silence between two sentences of one reply.
+    stopReplyGate = watch(() => speaking.nowSpeaking, nowSpeaking => holdReplySpeaking(nowSpeaking, 700), { flush: 'sync' })
   }
 
   /**
@@ -722,6 +765,11 @@ export const useVoiceStore = defineStore('voice', () => {
   async function stopListening() {
     const previous = listening
     listening = undefined
+    stopReplyGate?.()
+    stopReplyGate = undefined
+    clearTimeout(replySpeakingTimer)
+    replySpeakingTimer = undefined
+    replySpeaking.value = false
     cancelInput()
     if (previous)
       await Promise.all(previous.map(handle => handle.dispose()))

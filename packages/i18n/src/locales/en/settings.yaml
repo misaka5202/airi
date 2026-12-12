@@ -1202,6 +1202,11 @@ pages:
               preparing: Preparing the wake word model…
               ready: Wake words are ready.
               error: 'The wake word model is not available: {error}'
+          half-duplex:
+            title: Do not interrupt a reply
+            description: While AIRI speaks, the microphone sends no input. Her own voice and the room around it would otherwise reach the input and cut her off mid-sentence.
+            enabled: Mute the microphone while she speaks
+            enabled-description: Turning this off allows barge-in, so you can talk over her to stop the reply.
           end-judge:
             title: End of speech
             description: After you pause, a chat model reads the transcript and decides if you finished. If you did not finish, AIRI waits 3 more seconds for you to continue.

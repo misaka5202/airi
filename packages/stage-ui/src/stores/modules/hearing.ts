@@ -358,6 +358,9 @@ export const useHearingStore = defineStore('hearing-store', () => {
   const endJudgeEnabled = useLocalStorageManualReset<boolean>('settings/hearing/end-judge-enabled', true, persistenceOptions)
   // Speaker recognition compares each voice input with the saved voiceprint and traces the score. It changes no input.
   const speakerRecognitionEnabled = useLocalStorageManualReset<boolean>('settings/hearing/speaker-recognition-enabled', false, persistenceOptions)
+  // Half duplex keeps the microphone out of the reply. While she speaks, an always-on input would send the room,
+  // and her own voice plus the noise around it interrupted her mid-sentence. On by default: a reply must finish.
+  const halfDuplexEnabled = useLocalStorageManualReset<boolean>('settings/hearing/half-duplex-enabled', true, persistenceOptions)
   // An empty provider uses the chat model of the consciousness module.
   const rephraseProvider = useLocalStorageManualReset('settings/hearing/rephrase-provider', '', persistenceOptions)
   const rephraseModel = useLocalStorageManualReset('settings/hearing/rephrase-model', '', persistenceOptions)
@@ -437,6 +440,7 @@ export const useHearingStore = defineStore('hearing-store', () => {
     rephraseEnabled.reset()
     endJudgeEnabled.reset()
     speakerRecognitionEnabled.reset()
+    halfDuplexEnabled.reset()
     rephraseProvider.reset()
     rephraseModel.reset()
   }
@@ -668,6 +672,7 @@ export const useHearingStore = defineStore('hearing-store', () => {
     rephraseEnabled,
     endJudgeEnabled,
     speakerRecognitionEnabled,
+    halfDuplexEnabled,
     rephraseProvider,
     rephraseModel,
     verboseJsonNotSupported,
