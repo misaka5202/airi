@@ -2,7 +2,7 @@
 import type { CaptionChannelEvent } from '@proj-airi/stage-shared'
 
 import { defineInvoke } from '@moeru/eventa'
-import { useElectronEventaContext, useElectronMouseAroundWindowBorder, useElectronMouseInWindow } from '@proj-airi/electron-vueuse'
+import { useElectronEventaContext, useElectronMouseInWindow } from '@proj-airi/electron-vueuse'
 import { createFadeAnimator, PoppinText } from '@proj-airi/stage-ui/components'
 import { refDebounced, useBroadcastChannel } from '@vueuse/core'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -18,9 +18,6 @@ const attached = ref(true)
 const { isOutside: isOutsideWindow } = useElectronMouseInWindow()
 const isOutsideWindowFor250Ms = refDebounced(isOutsideWindow, 250)
 const shouldFadeOnCursorWithin = computed(() => !isOutsideWindowFor250Ms.value)
-
-const { isNearAnyBorder: isAroundWindowBorder } = useElectronMouseAroundWindowBorder({ threshold: 30 })
-const isAroundWindowBorderFor250Ms = refDebounced(isAroundWindowBorder, 250)
 
 // Broadcast channel for captions
 const { data } = useBroadcastChannel<CaptionChannelEvent, CaptionChannelEvent>({ name: 'airi-caption-overlay' })
@@ -124,24 +121,6 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-
-    <Transition
-      enter-active-class="transition-opacity duration-250 ease-in-out"
-      enter-from-class="opacity-50"
-      enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-250 ease-in-out"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-50"
-    >
-      <div v-if="isAroundWindowBorderFor250Ms" class="pointer-events-none absolute left-0 top-0 z-999 h-full w-full">
-        <div
-          :class="[
-            'b-primary/50',
-            'h-full w-full animate-flash animate-duration-3s animate-count-infinite b-4 rounded-2xl',
-          ]"
-        />
-      </div>
-    </Transition>
   </div>
 </template>
 
