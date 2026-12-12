@@ -6,7 +6,7 @@
  * other and keeps the model loading state of each voice.
  */
 
-import { detectLang } from './voices.js'
+import { detectLang, resolveTextLang } from './voices.js'
 
 /** Field names GPT-SoVITS accepts for the segmentation strategy. */
 const SPLIT_METHOD = 'cut5'
@@ -206,12 +206,16 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
 
     await ensureWeights(baseUrl, resolved, fetchImpl)
 
+    // The language is decided here and sent as a constant, never as `auto`: the backend
+    // detects per segment, so one borrowed Japanese word made part of a Chinese answer
+    // use the Japanese frontend and she switched language mid-sentence.
+    const text = String(input ?? '')
     const body = {
-      text: String(input ?? ''),
-      text_lang: textLang === 'auto' ? 'auto' : (textLang ?? 'auto'),
+      text,
+      text_lang: resolveTextLang(textLang, text),
       ref_audio_path: resolved.refAudioPath,
       prompt_text: resolved.promptText ?? '',
-      prompt_lang: promptLang === 'auto' ? (resolved.promptLang ?? 'auto') : (promptLang ?? 'auto'),
+      prompt_lang: resolveTextLang(promptLang === 'auto' ? resolved.promptLang : promptLang, resolved.promptText || text),
       text_split_method: SPLIT_METHOD,
       batch_size: 1,
       media_type: 'wav',
@@ -255,12 +259,16 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
       throw Object.assign(new Error('voice needs a reference audio file; download the model and set its paths in the panel'), { status: 400 })
     await ensureWeights(baseUrl, resolved, fetchImpl)
 
+    // The language is decided here and sent as a constant, never as `auto`: the backend
+    // detects per segment, so one borrowed Japanese word made part of a Chinese answer
+    // use the Japanese frontend and she switched language mid-sentence.
+    const text = String(input ?? '')
     const body = {
-      text: String(input ?? ''),
-      text_lang: textLang === 'auto' ? 'auto' : (textLang ?? 'auto'),
+      text,
+      text_lang: resolveTextLang(textLang, text),
       ref_audio_path: resolved.refAudioPath,
       prompt_text: resolved.promptText ?? '',
-      prompt_lang: promptLang === 'auto' ? (resolved.promptLang ?? 'auto') : (promptLang ?? 'auto'),
+      prompt_lang: resolveTextLang(promptLang === 'auto' ? resolved.promptLang : promptLang, resolved.promptText || text),
       text_split_method: SPLIT_METHOD,
       batch_size: 1,
       media_type: 'wav',

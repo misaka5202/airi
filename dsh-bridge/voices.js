@@ -23,24 +23,78 @@ const HF_TTL_MS = 10 * 60 * 1000
 /** A search must not hold the panel open for long. */
 const HF_TIMEOUT_MS = 6000
 
-/** Japanese kana, Hangul and CJK decide the text language of a mixed line. */
-const KANA = /[\u3040-\u30FF]/u
+/**
+ * Japanese kana decides the text language of a mixed line; the range stops at \u30FA.
+ *
+ * Hiragana and katakana are counted apart: Chinese borrows katakana loanwords such as a
+ * band name, but its grammar never carries hiragana, so only hiragana marks a Japanese line.
+ */
+const HIRAGANA = /[\u3040-\u309F]/gu
+const KATAKANA = /[\u30A0-\u30FA]/gu
 const HANGUL = /[\uAC00-\uD7AF]/u
-const CJK = /[\u3400-\u4DBF\u4E00-\u9FFF]/u
+const CJK = /[\u3400-\u4DBF\u4E00-\u9FFF]/gu
 const LATIN = /[A-Z]/iu
+/** Noise that carries no language: whitespace, punctuation and symbols. */
+const NOISE = /[\s\p{P}\p{S}]/gu
 
-/** Pick the language GPT-SoVITS should phonemize a line with. */
+/**
+ * How much of the ideographic text is kana, from 0 to 1.
+ *
+ * The kana range stops at \u30FA, so \u30FB (katakana middle dot) stays punctuation:
+ * a Chinese name like a game title with a middle dot is not a Japanese sentence.
+ */
+function hiraganaShare(value) {
+  const hiragana = (value.match(HIRAGANA) ?? []).length
+  const han = (value.match(CJK) ?? []).length
+  const total = hiragana + han
+  return { hiragana, han, share: total === 0 ? 0 : hiragana / total }
+}
+
+/**
+ * Pick the language GPT-SoVITS should phonemize a line with.
+ *
+ * One kana character used to be enough to call a Chinese sentence Japanese. A backend
+ * that phonemizes Chinese text with the Japanese frontend reads the han characters with
+ * Japanese readings, so she switched language in the middle of an answer. A line is
+ * Japanese only when kana is a real share of its ideographs.
+ */
 export function detectLang(text) {
   const value = String(text ?? '')
-  if (KANA.test(value))
-    return 'ja'
-  if (HANGUL.test(value))
-    return 'ko'
-  if (CJK.test(value))
+  const stripped = value.replace(NOISE, '')
+  if (!stripped)
     return 'zh'
-  if (LATIN.test(value))
+  const { hiragana, han, share } = hiraganaShare(stripped)
+  // Hiragana is the marker: a Chinese line that borrows a katakana word keeps Chinese,
+  // while a Japanese line always carries hiragana particles.
+  if (hiragana >= 2 && share >= 0.15)
+    return 'ja'
+  // Katakana without a single han character is a Japanese line too.
+  if (hiragana === 0 && han === 0 && (stripped.match(KATAKANA) ?? []).length > 0)
+    return 'ja'
+  if (HANGUL.test(stripped))
+    return 'ko'
+  if (CJK.test(stripped))
+    return 'zh'
+  if (LATIN.test(stripped))
     return 'en'
   return 'zh'
+}
+
+/** Languages GPT-SoVITS accepts as a concrete `text_lang`. */
+const CONCRETE_LANG = new Set(['zh', 'ja', 'en', 'ko', 'yue'])
+
+/**
+ * Resolve the `text_lang` one request sends.
+ *
+ * `auto` is answered here, not by the backend: GPT-SoVITS detects per segment, so a long
+ * Chinese answer with one borrowed Japanese word flips for part of the sentence and the
+ * timbre jumps. One language per sentence keeps the whole line consistent.
+ */
+export function resolveTextLang(requested, text) {
+  const value = String(requested ?? '').trim().toLowerCase()
+  if (CONCRETE_LANG.has(value))
+    return value
+  return detectLang(text)
 }
 
 /** Trim a repository name into a short voice id. */
