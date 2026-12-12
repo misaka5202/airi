@@ -22,6 +22,7 @@ import { useAnalytics } from '../../composables/use-analytics'
 import { createHearingTranscriber } from '../../libs/audio/hearing-transcriber'
 import { OFFICIAL_TRANSCRIPTION_PROVIDER_ID } from '../../libs/providers'
 import { APPLE_SPEECH_TRANSCRIPTION_PROVIDER_ID, executeAppleSpeechStream } from '../../libs/providers/providers/apple-speech'
+import { executeDshAsrStream } from '../../libs/providers/providers/dsh-asr/stream'
 import { executeSherpawStream, SHERPAW_TRANSCRIPTION_PROVIDER_ID } from '../../libs/providers/providers/sherpaw'
 import { streamTranscription } from '../../libs/providers/stream-transcription'
 import { useAudioContext } from '../audio'
@@ -198,8 +199,16 @@ export function resolveTranscriptionFileName(file: File, explicitFileName?: stri
   return 'recording.wav'
 }
 
+/**
+ * Streams microphone audio to the resident FunASR service over its WebSocket.
+ *
+ * A POST response cannot carry audio in and text out at the same time, and the
+ * recogniser already speaks this socket, so the provider delegates to it.
+ */
+
 const STREAM_TRANSCRIPTION_EXECUTORS: Record<string, StreamTranscription> = {
   'aliyun-nls-transcription': streamTranscription,
+  'dsh-asr': executeDshAsrStream,
   [SHERPAW_TRANSCRIPTION_PROVIDER_ID]: executeSherpawStream,
   [APPLE_SPEECH_TRANSCRIPTION_PROVIDER_ID]: executeAppleSpeechStream,
   [OFFICIAL_TRANSCRIPTION_PROVIDER_ID]: streamTranscription,

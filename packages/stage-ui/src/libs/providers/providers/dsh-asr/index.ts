@@ -40,8 +40,8 @@ export const providerDshAsr = defineProvider({
     transcription: {
       protocol: 'http',
       generateOutput: true,
-      streamOutput: false,
-      streamInput: false,
+      streamOutput: true,
+      streamInput: true,
     },
   },
   createProviderConfig: () => z.object({
