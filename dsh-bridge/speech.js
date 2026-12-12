@@ -17,6 +17,9 @@ const loadedWeights = new Set()
 /** How many syntheses may run at once. Two slots add GPU contention on this card. */
 const CONCURRENCY = 1
 
+/** Phrase the boot warm-up speaks so the first real sentence is not the cold one. */
+const WARM_PHRASE = '你好。'
+
 /** Longest a single synthesis may hold the slot. The test suite shortens it. */
 const TASK_TIMEOUT_MS = Number(process.env.AIRI_BRIDGE_SPEECH_SLOT_MS ?? '') || 60000
 
@@ -252,12 +255,35 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     return { stream: response.body, contentType: response.headers.get('content-type') ?? 'audio/wav', voice: resolved }
   }
 
-  /** Load the current voice's weights so the first sentence is not slow. */
+  /**
+   * Take the cold start out of the first sentence.
+   *
+   * Loading the weights is only part of it. GPT-SoVITS also encodes the
+   * reference audio and builds its encoder caches on the first synthesis, so a
+   * warm-up that stops at the weights still cost over twenty seconds on this
+   * card, measured as `speech headers` at 27000 ms after the answer finished.
+   * Synthesizing one short phrase spends that cost while nobody is waiting.
+   *
+   * The phrase is spoken with the current voice so the encoded reference matches
+   * what the next real request will use. A backend that is down is not an error
+   * here; the caller reports it through `health`.
+   */
   async function warm() {
     const voice = catalog.current()
     if (!voice)
       return false
     await ensureWeights(backend().baseUrl, voice, fetchImpl)
+    try {
+      // One synthesis at a time: the warm-up must not overlap a real sentence on a
+      // 6 GB card, or both slow down.
+      await serial(() => synthesize({ input: WARM_PHRASE, voice: voice.id }))
+    }
+    catch (error) {
+      // The weights are loaded even when this one phrase fails, which is most of
+      // the saving. Report it without turning a cold backend into a warm-up error.
+      console.warn(`[airi-bridge] speech warm-up phrase failed: ${error?.message ?? error}`)
+      return false
+    }
     return true
   }
 

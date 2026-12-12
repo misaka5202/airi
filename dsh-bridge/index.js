@@ -2567,12 +2567,17 @@ export function apply(ctx, rawConfig) {
 
   // Synthesis is the longer of the two cold starts, and its cost lands right
   // after the first reply, which reads as the pet ignoring the player.
+  //
+  // Bringing the backend up is not enough. The weights, the reference-audio
+  // encoding and the solver caches all warm on the first synthesis, measured at
+  // 27 s on this card, so the phrase itself is spoken here while nobody waits.
   if (ttsStartCommand() !== '' && config.tts.backend !== 'off') {
     setTimeout(async () => {
       try {
         const health = await speech.health()
-        if (!health?.reachable)
-          await ensureTtsWithin(90000)
+        const ready = health?.reachable ? health : await ensureTtsWithin(90000)
+        if (ready?.reachable)
+          await speech.warm()
       }
       catch (error) {
         log(`[airi-bridge] cannot warm the speech service: ${error?.message ?? error}`)

@@ -90,3 +90,22 @@ line still speaks.
 A fresh install needs the reference clip and the weight paths for a voice.
 Register them once in the section, then AIRI synthesizes without any further
 setup.
+
+### First-sound latency
+
+Two costs sit between an answer and the first sound.
+
+- The backend cold start. Loading the weights is not enough: GPT-SoVITS encodes
+  the reference audio and fills its solver caches on the *first synthesis*,
+  measured at 27 s on an RTX 3060 Laptop. The bridge therefore speaks one short
+  phrase at boot (`speech.warm()`), and `GET /panel/tts/warm` repeats that on
+  demand. A phrase that fails is logged and reported as `ok: false`; the loaded
+  weights still stand.
+- Sentence length. Synthesis costs about 2 s per piece and playback waits for the
+  whole piece, so the client cuts its first piece at a comma rather than a full
+  stop (`packages/stage-ui` `libs/voice/spoken-sentences.ts`). Later pieces wait
+  for a real terminator so an answer is not chopped up, and a piece that reaches
+  48 characters is cut anyway.
+
+`GET /panel/tts/stats` lists recent syntheses with `waitMs` and `synthMs`, which
+separates queue delay from model time.
