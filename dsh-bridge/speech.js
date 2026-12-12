@@ -20,11 +20,29 @@ const CONCURRENCY = 1
 /** Phrase the boot warm-up speaks so the first real sentence is not the cold one. */
 const WARM_PHRASE = '你好。'
 
+/**
+ * How recently a real sentence must have been spoken for a warm-up to skip.
+ *
+ * The card answers a short sentence in about 1.3-2.9 s while it stays busy, and
+ * 9.3 s for the first one after roughly half an hour of silence. A keep-warm beat
+ * that fires right after the pet already spoke buys nothing and takes a synthesis
+ * slot, so a recent real sentence counts as the warm-up.
+ *
+ * Removal condition: when the backend keeps its caches warm on its own.
+ */
+const WARM_SKIP_MS = Number(process.env.AIRI_BRIDGE_WARM_SKIP_MS ?? '') || 120000
+
 /** Longest a single synthesis may hold the slot. The test suite shortens it. */
 const TASK_TIMEOUT_MS = Number(process.env.AIRI_BRIDGE_SPEECH_SLOT_MS ?? '') || 60000
 
 /** Recent syntheses with their latency, newest last. */
 const speechStats = []
+
+/** Keep the latency ring bounded; the panel reads the tail, not the history. */
+function trimSpeechStats() {
+  if (speechStats.length > 40)
+    speechStats.splice(0, speechStats.length - 40)
+}
 
 /** One synthesis at a time: a 6 GB card cannot run two reliably. */
 let running = 0
@@ -71,6 +89,11 @@ function serial(task) {
   return new Promise((resolve, reject) => {
     waiting.push(() => start().then(resolve, reject))
   })
+}
+
+/** Whether a synthesis holds the slot or waits for it. Keep-warm beats skip then. */
+function speechBusy() {
+  return running > 0 || waiting.length > 0
 }
 
 /** Read a whole request body as text. */
@@ -134,6 +157,8 @@ async function requestSpeech(baseUrl, body, { timeoutMs, fetchImpl }) {
  * @param options - Config, catalogue and an optional fetch override.
  */
 export function createSpeech({ config, catalog, fetchImpl = fetch }) {
+  /** When the last real sentence finished, so a keep-warm beat can skip. */
+  let lastSpeechAt = 0
   const backend = () => {
     const tts = config.tts ?? {}
     const baseUrl = String(tts.baseUrl ?? '').replace(/\/+$/u, '')
@@ -239,7 +264,11 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
       text_split_method: SPLIT_METHOD,
       batch_size: 1,
       media_type: 'wav',
-      streaming_mode: 3,
+      // Level 1 over level 3: measured on this card with one repeated sentence,
+      // the first samples arrive at the same moment (744 ms against 708 ms) while
+      // the whole sentence finishes sooner (3889 ms against 4875 ms), so the
+      // slower quality level buys nothing here.
+      streaming_mode: 1,
       speed_factor: 1,
     }
     const response = await fetchImpl(`${baseUrl}/tts`, {
@@ -267,11 +296,24 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
    * The phrase is spoken with the current voice so the encoded reference matches
    * what the next real request will use. A backend that is down is not an error
    * here; the caller reports it through `health`.
+   *
+   * A beat that runs right after the pet spoke is skipped: the card is already
+   * warm, and the phrase would only hold the single synthesis slot. Pass
+   * `force` from the panel button, which the player clicks to make her talk.
+   *
+   * @returns `true` when the backend is warm for the next sentence, `false` when
+   * the phrase failed, and `'skipped'` when a real sentence covered it already.
    */
-  async function warm() {
+  async function warm({ force = false } = {}) {
     const voice = catalog.current()
     if (!voice)
       return false
+    if (!force && lastSpeechAt !== 0 && Date.now() - lastSpeechAt < WARM_SKIP_MS)
+      return 'skipped'
+    // A beat that arrives while a real sentence holds the slot would queue in
+    // front of the next one, so it is dropped instead. The next beat follows.
+    if (!force && speechBusy())
+      return 'busy'
     await ensureWeights(backend().baseUrl, voice, fetchImpl)
     try {
       // One synthesis at a time: the warm-up must not overlap a real sentence on a
@@ -348,6 +390,8 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
               streamed: true,
               text: input.slice(0, 40),
             })
+            lastSpeechAt = Date.now()
+            trimSpeechStats()
             return
           }
           const result = await synthesize({ input, voice: body?.voice, textLang: body?.text_lang, promptLang: body?.prompt_lang })
@@ -359,8 +403,8 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
             synthMs: Date.now() - startedAt,
             text: input.slice(0, 40),
           })
-          if (speechStats.length > 40)
-            speechStats.splice(0, speechStats.length - 40)
+          lastSpeechAt = Date.now()
+          trimSpeechStats()
           res.writeHead(200, {
             'content-type': result.contentType,
             'content-length': String(result.body.byteLength),

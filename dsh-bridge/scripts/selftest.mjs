@@ -246,6 +246,21 @@ const bigOcr = await fetch(`${base}/ocr/v1/chat/completions`, {
 })
 check('a megabyte screenshot is accepted', bigOcr.status === 200, String(bigOcr.status))
 
+// The pet asks `/health` before it shows anything, so that route is also where the
+// recognizer gets started. An empty start command must stay a no-op instead of a spawn.
+const speech = await fetch(`${base}/panel/speech`)
+const speechBody = await speech.json().catch(() => ({}))
+check('the speech panel reports both services', speech.status === 200 && !!speechBody.asr && !!speechBody.tts, `${speech.status} ${JSON.stringify(speechBody).slice(0, 160)}`)
+check('an empty start command reports autoStart false', speechBody.asr?.autoStart === false && speechBody.tts?.autoStart === false, JSON.stringify({ asr: speechBody.asr?.autoStart, tts: speechBody.tts?.autoStart }))
+
+const speechSet = await fetch(`${base}/panel/speech`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ asr: { startCommand: 'C:/placeholder/start-asr.bat' } }),
+})
+const speechSetBody = await speechSet.json().catch(() => ({}))
+check('the speech panel stores a start command', speechSet.status === 200 && speechSetBody.asr?.autoStart === true, `${speechSet.status} ${JSON.stringify(speechSetBody.asr?.autoStart)}`)
+
 for (const dispose of disposers)
   dispose()
 

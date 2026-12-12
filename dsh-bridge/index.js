@@ -134,6 +134,12 @@ const DEFAULT_CONFIG = {
      * keeps it resident. A backend the operator started is never touched.
      */
     idleStopMinutes: 15,
+    /**
+     * Speak one short phrase every few minutes so the synthesis caches stay warm.
+     * A cold backend costs the player: a short sentence takes 9.3 s after half an
+     * hour of silence against 1.3-2.9 s when the card saw recent traffic.
+     */
+    keepWarm: true,
   },
   /**
    * Local speech-to-text backend. The stage app can transcribe in the browser
@@ -231,6 +237,8 @@ function readConfig(raw) {
       config.tts.ffmpeg = tts.ffmpeg.trim()
     if (Number.isFinite(tts.idleStopMinutes))
       config.tts.idleStopMinutes = Math.min(1440, Math.max(0, Math.trunc(tts.idleStopMinutes)))
+    if (typeof tts.keepWarm === 'boolean')
+      config.tts.keepWarm = tts.keepWarm
   }
   if (source.factorio && typeof source.factorio === 'object') {
     const factorio = source.factorio
@@ -1674,7 +1682,7 @@ export function apply(ctx, rawConfig) {
   mount(`${ROUTE_BASE}/panel/tts`, async (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
-    sendJson(res, 200, { ok: true, tts: await speech.health(), config: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, textLang: config.tts.textLang } })
+    sendJson(res, 200, { ok: true, tts: await speech.health(), config: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, textLang: config.tts.textLang, keepWarm: config.tts.keepWarm !== false } })
   })
 
   // OpenAI-compatible surface: any OpenAI client reaches the Harness model
@@ -1933,7 +1941,9 @@ export function apply(ctx, rawConfig) {
 
   mount(`${ROUTE_BASE}/panel/tts/warm`, async (req, res) => {
     try {
-      sendJson(res, 200, { ok: await speech.warm() })
+      // The button exists so an operator can force the phrase before a test, which
+      // is the one case the recent-sentence and busy guards must not veto.
+      sendJson(res, 200, { ok: await speech.warm({ force: true }) })
     }
     catch (error) {
       sendJson(res, 200, { ok: false, error: String(error?.message ?? error) })
@@ -2583,6 +2593,28 @@ export function apply(ctx, rawConfig) {
         log(`[airi-bridge] cannot warm the speech service: ${error?.message ?? error}`)
       }
     }, 4000).unref?.()
+  }
+
+  // The card cools down while the player is quiet, and a cold sentence is the one
+  // she is asked to speak first. Measured on this machine: a short sentence costs
+  // 1.3-2.9 s when the backend saw traffic within a few minutes, and 9.3 s after
+  // roughly half an hour of silence. A beat every few minutes keeps her answers
+  // at the fast number, and `warm` skips the beat when the pet already spoke.
+  if (ttsStartCommand() !== '' && config.tts.backend !== 'off' && config.tts.keepWarm !== false) {
+    const intervalMs = Number(process.env.AIRI_BRIDGE_KEEP_WARM_MS ?? '') || 180000
+    const beat = setInterval(async () => {
+      try {
+        const health = await speech.health()
+        if (!health?.reachable)
+          return
+        await speech.warm()
+      }
+      catch (error) {
+        log(`[airi-bridge] speech keep-warm beat failed: ${error?.message ?? error}`)
+      }
+    }, intervalMs)
+    beat.unref?.()
+    ctx.effect(() => clearInterval(beat), 'airi-bridge: speech keep-warm')
   }
 
   ctx.effect(() => () => {
