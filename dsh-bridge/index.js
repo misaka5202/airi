@@ -2575,13 +2575,21 @@ export function apply(ctx, rawConfig) {
     }, 2500).unref?.()
   }
 
+  // A synthesizer launcher is not the only way to bring speech up. This machine
+  // runs one python process that serves both ports, so `tts.startCommand` is empty
+  // and `asr.startCommand` is the launcher; `ensureTts` already falls back that way.
+  // Gating the warm-up on the synthesizer command alone left both the boot warm-up
+  // and the keep-warm beat switched off, which is why a cold first sentence stayed
+  // at 9.3 s on a machine that has the fast path available.
+  const speechLauncher = () => ttsStartCommand() !== '' || String(config.asr?.startCommand ?? '').trim() !== ''
+
   // Synthesis is the longer of the two cold starts, and its cost lands right
   // after the first reply, which reads as the pet ignoring the player.
   //
   // Bringing the backend up is not enough. The weights, the reference-audio
   // encoding and the solver caches all warm on the first synthesis, measured at
   // 27 s on this card, so the phrase itself is spoken here while nobody waits.
-  if (ttsStartCommand() !== '' && config.tts.backend !== 'off') {
+  if (speechLauncher() && config.tts.backend !== 'off') {
     setTimeout(async () => {
       try {
         const health = await speech.health()
@@ -2600,7 +2608,7 @@ export function apply(ctx, rawConfig) {
   // 1.3-2.9 s when the backend saw traffic within a few minutes, and 9.3 s after
   // roughly half an hour of silence. A beat every few minutes keeps her answers
   // at the fast number, and `warm` skips the beat when the pet already spoke.
-  if (ttsStartCommand() !== '' && config.tts.backend !== 'off' && config.tts.keepWarm !== false) {
+  if (speechLauncher() && config.tts.backend !== 'off' && config.tts.keepWarm !== false) {
     const intervalMs = Number(process.env.AIRI_BRIDGE_KEEP_WARM_MS ?? '') || 180000
     const beat = setInterval(async () => {
       try {
