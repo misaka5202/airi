@@ -60,6 +60,20 @@ const PACKAGE_VERSION = (() => {
   }
 })()
 /**
+ * Bridge logging for error paths.
+ *
+ * Six call sites in `apply` and the speech launcher reported through this name,
+ * which was never defined: the factories take a `log:` option, and that inline
+ * arrow is not a module binding. On Windows a failed spawn of a `.bat` raises no
+ * `error` event, so this stayed invisible until a Linux runner hit ENOENT and the
+ * resulting ReferenceError escaped inside a child_process callback, where nothing
+ * can catch it. An error reporter must never throw; keep it console-only.
+ */
+function log(message) {
+  console.warn(message)
+}
+
+/**
  * Re-reads the manifest.
  *
  * Replacing files in node_modules does not reload a mounted plugin, so the
