@@ -10,6 +10,7 @@ import type { TurnRef } from '@proj-airi/core-agent'
 
 import { ref } from 'vue'
 
+import { splitSpokenSentences } from '../libs/voice/spoken-sentences'
 import { useVoiceStore } from '../stores/voice'
 import { getDshBridgeBaseUrl } from './use-dsh-bridge'
 
@@ -98,9 +99,14 @@ async function speak(text: string) {
  * Sentences are queued the moment they are complete. Waiting for `done` made the
  * first word arrive after the whole answer had been generated, which is the lag
  * the user feels right after they stop talking.
+ *
+ * The first piece is cut further than a sentence: synthesis costs about two
+ * seconds per piece on this machine, so the shorter the first piece, the sooner
+ * the pet is heard. `splitSpokenSentences` holds that rule.
  */
 let pendingText = ''
 let speakChain: Promise<unknown> = Promise.resolve()
+let eagerFirstPiece = true
 
 function queueSpeak(text: string) {
   const chunk = spokenText(text)
@@ -111,28 +117,26 @@ function queueSpeak(text: string) {
 }
 
 function flushSentences(final = false) {
-  const terminators = new Set(['。', '！', '？', '!', '?', '…', '；', ';', String.fromCharCode(10)])
-  const sentences = []
-  let cursor = 0
-  for (let index = 0; index < pendingText.length; index += 1) {
-    if (!terminators.has(pendingText[index]))
-      continue
-    const piece = pendingText.slice(cursor, index + 1)
-    if (piece.trim())
-      sentences.push(piece)
-    cursor = index + 1
-  }
-  const rest = pendingText.slice(cursor)
-  pendingText = final ? '' : rest
-  if (final && rest.trim())
-    sentences.push(rest)
-  for (const sentence of sentences)
-    queueSpeak(sentence)
+  const { pieces, rest, tookEager } = splitSpokenSentences(pendingText, {
+    final,
+    eager: eagerFirstPiece,
+  })
+  pendingText = rest
+  if (tookEager || pieces.length > 0)
+    eagerFirstPiece = false
+  for (const piece of pieces)
+    queueSpeak(piece)
 }
 
 function applyFrame(frame: StreamFrame) {
   if (frame.type === 'hello' || frame.type === 'state') {
     state.value = normalizeState(frame.state)
+    // `thinking` opens a new answer. The eager first cut applies once per answer,
+    // and text left over from an interrupted answer must not ride into this one.
+    if (state.value === 'thinking') {
+      pendingText = ''
+      eagerFirstPiece = true
+    }
     return
   }
   if (frame.type === 'delta') {
@@ -149,6 +153,8 @@ function applyFrame(frame: StreamFrame) {
   }
   if (frame.type === 'cut') {
     state.value = 'idle'
+    pendingText = ''
+    eagerFirstPiece = true
     cancelSpeech()
     return
   }
