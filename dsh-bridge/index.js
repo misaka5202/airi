@@ -2607,6 +2607,12 @@ export function apply(ctx, rawConfig) {
         const health = await speech.health()
         if (!health?.reachable)
           return
+        // The beat counts as use: an idle stop that fires 15 minutes in would
+        // freeze the backend the beat exists to keep warm, and the next sentence
+        // would pay a full service start instead of a cold cache. Turning
+        // `keepWarm` off, or dropping `idleStopMinutes` to a smaller number,
+        // gives the card back to the machine.
+        ttsLastUse = Date.now()
         await speech.warm()
       }
       catch (error) {
