@@ -2628,7 +2628,10 @@ export function apply(ctx, rawConfig) {
       }
     }, intervalMs)
     beat.unref?.()
-    ctx.effect(() => clearInterval(beat), 'airi-bridge: speech keep-warm')
+    // The effect body runs when it is registered, so the disposer must be returned
+    // from it. Written as `ctx.effect(() => clearInterval(beat))` this cleared the
+    // timer the moment it started, and the beat never fired even once.
+    ctx.effect(() => () => clearInterval(beat), 'airi-bridge: speech keep-warm')
   }
 
   ctx.effect(() => () => {
