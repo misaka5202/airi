@@ -6,6 +6,7 @@
  * other and keeps the model loading state of each voice.
  */
 
+import { splitMixedText } from './segments.js'
 import { detectLang, resolveTextLang } from './voices.js'
 
 /** Field names GPT-SoVITS accepts for the segmentation strategy. */
@@ -153,6 +154,169 @@ async function requestSpeech(baseUrl, body, { timeoutMs, fetchImpl }) {
 }
 
 /**
+ * Where the samples start inside a RIFF wav, or -1 while the header is still incomplete.
+ *
+ * A non-RIFF payload answers 0, because some backends stream raw samples straight away.
+ */
+function dataOffset(bytes) {
+  if (bytes.length < 12)
+    return -1
+  if (bytes.toString('latin1', 0, 4) !== 'RIFF')
+    return 0
+  let offset = 12
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.toString('latin1', offset, offset + 4)
+    const size = bytes.readUInt32LE(offset + 4)
+    if (id === 'data')
+      return offset + 8
+    offset += 8 + size + (size % 2)
+  }
+  return -1
+}
+
+/** Split one wav into its samples and the format a re-assembled file needs. */
+function pcmOfWav(bytes) {
+  let sampleRate = 32000
+  let channels = 1
+  let bits = 16
+  if (bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF') {
+    let offset = 12
+    while (offset + 8 <= bytes.length) {
+      const id = bytes.toString('latin1', offset, offset + 4)
+      const size = bytes.readUInt32LE(offset + 4)
+      if (id === 'fmt ' && offset + 24 <= bytes.length) {
+        channels = bytes.readUInt16LE(offset + 10)
+        sampleRate = bytes.readUInt32LE(offset + 12)
+        bits = bytes.readUInt16LE(offset + 22)
+        break
+      }
+      offset += 8 + size + (size % 2)
+    }
+  }
+  const start = Math.max(dataOffset(bytes), 0)
+  return { pcm: bytes.subarray(start), sampleRate, channels, bits }
+}
+
+/** Wrap concatenated samples in one RIFF header. */
+function wavFromPcm(parts, { sampleRate, channels, bits }) {
+  const pcm = Buffer.concat(parts)
+  const blockAlign = (channels * bits) / 8
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'latin1')
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write('WAVE', 8, 'latin1')
+  header.write('fmt ', 12, 'latin1')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(channels, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate * blockAlign, 28)
+  header.writeUInt16LE(blockAlign, 32)
+  header.writeUInt16LE(bits, 34)
+  header.write('data', 36, 'latin1')
+  header.writeUInt32LE(pcm.length, 40)
+  return Buffer.concat([header, pcm])
+}
+
+/**
+ * Runs that need their own frontend, or an empty list to keep the single-request path.
+ *
+ * Only a Japanese run triggers the split. English inside a Chinese sentence already reads correctly
+ * through the Chinese frontend, so splitting there would add a seam for nothing.
+ */
+function mixedRuns(text, textLang) {
+  // `auto` is not a language. Reading the whole text here would answer `ja` for a Chinese
+  // sentence that quotes one Japanese word, which merges every run back into one.
+  const fallback = textLang === 'ja' ? 'ja' : 'zh'
+  const runs = splitMixedText(text, fallback)
+  if (runs.length < 2 || !runs.some(run => run.lang === 'ja'))
+    return []
+  return runs
+}
+
+/** Build the GPT-SoVITS body for one run. */
+function runBody({ run, resolved, promptLang, streaming }) {
+  return {
+    text: run.text,
+    text_lang: run.lang,
+    ref_audio_path: resolved.refAudioPath,
+    prompt_text: resolved.promptText ?? '',
+    prompt_lang: resolveTextLang(promptLang === 'auto' ? resolved.promptLang : promptLang, resolved.promptText || run.text),
+    text_split_method: SPLIT_METHOD,
+    batch_size: 1,
+    media_type: 'wav',
+    streaming_mode: streaming ? 1 : false,
+    speed_factor: 1,
+  }
+}
+
+/** Synthesize every run and return one wav, so a caller that does not stream still hears both. */
+async function synthesizeRuns({ runs, resolved, baseUrl, timeoutMs, promptLang, fetchImpl }) {
+  const parts = []
+  let format = { sampleRate: 32000, channels: 1, bits: 16 }
+  for (const run of runs) {
+    const body = runBody({ run, resolved, promptLang, streaming: false })
+    const result = await requestSpeech(baseUrl, body, { timeoutMs, fetchImpl })
+    if (!result.ok)
+      throw Object.assign(new Error(`backend answered HTTP ${result.status}: ${result.text}`), { status: 502 })
+    const pcm = pcmOfWav(result.body)
+    format = { sampleRate: pcm.sampleRate, channels: pcm.channels, bits: pcm.bits }
+    parts.push(pcm.pcm)
+  }
+  return { body: wavFromPcm(parts, format), contentType: 'audio/wav', voice: resolved }
+}
+
+/**
+ * Stream every run back to back as one wav.
+ *
+ * Only the first response carries a header, and the samples that follow are appended as they arrive,
+ * so playback starts on the first run instead of after the whole sentence is synthesised.
+ */
+async function* mixedSpeechChunks({ runs, resolved, baseUrl, timeoutMs, promptLang, fetchImpl }) {
+  for (const [index, run] of runs.entries()) {
+    const body = runBody({ run, resolved, promptLang, streaming: true })
+    const response = await fetchImpl(`${baseUrl}/tts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '')
+      throw Object.assign(new Error(`backend answered HTTP ${response.status}: ${detail.slice(0, 300)}`), { status: 502 })
+    }
+
+    const reader = response.body.getReader()
+    /** Bytes held back while the header of a later run is still incomplete. */
+    let carry = index === 0 ? null : Buffer.alloc(0)
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done)
+        break
+      if (!carry) {
+        yield value
+        continue
+      }
+      carry = Buffer.concat([carry, Buffer.from(value)])
+      const offset = dataOffset(carry)
+      if (offset < 0) {
+        // A header this long is not a wav header. Forward what arrived instead of stalling.
+        if (carry.length > 65536) {
+          const pending = carry
+          carry = null
+          yield pending
+        }
+        continue
+      }
+      const rest = carry.subarray(offset)
+      carry = null
+      if (rest.length > 0)
+        yield rest
+    }
+  }
+}
+
+/**
  * Create the two speech routes.
  * @param options - Config, catalogue and an optional fetch override.
  */
@@ -210,6 +374,9 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     // detects per segment, so one borrowed Japanese word made part of a Chinese answer
     // use the Japanese frontend and she switched language mid-sentence.
     const text = String(input ?? '')
+    const runs = mixedRuns(text, textLang)
+    if (runs.length > 1)
+      return synthesizeRuns({ runs, resolved, baseUrl, timeoutMs, promptLang, fetchImpl })
     const body = {
       text,
       text_lang: resolveTextLang(textLang, text),
@@ -263,6 +430,25 @@ export function createSpeech({ config, catalog, fetchImpl = fetch }) {
     // detects per segment, so one borrowed Japanese word made part of a Chinese answer
     // use the Japanese frontend and she switched language mid-sentence.
     const text = String(input ?? '')
+    const runs = mixedRuns(text, textLang)
+    if (runs.length > 1) {
+      const chunks = mixedSpeechChunks({ runs, resolved, baseUrl, timeoutMs, promptLang, fetchImpl })
+      const iterator = chunks[Symbol.asyncIterator]()
+      return {
+        stream: new ReadableStream({
+          async pull(controller) {
+            const { value, done } = await iterator.next()
+            if (done) {
+              controller.close()
+              return
+            }
+            controller.enqueue(value)
+          },
+        }),
+        contentType: 'audio/wav',
+        voice: resolved,
+      }
+    }
     const body = {
       text,
       text_lang: resolveTextLang(textLang, text),
