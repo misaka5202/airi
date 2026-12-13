@@ -153,7 +153,6 @@ const DEFAULT_CONFIG = {
      * A cold backend costs the player: a short sentence takes 9.3 s after half an
      * hour of silence against 1.3-2.9 s when the card saw recent traffic.
      */
-    keepWarm: true,
   },
   /**
    * Local speech-to-text backend. The stage app can transcribe in the browser
@@ -251,8 +250,6 @@ function readConfig(raw) {
       config.tts.ffmpeg = tts.ffmpeg.trim()
     if (Number.isFinite(tts.idleStopMinutes))
       config.tts.idleStopMinutes = Math.min(1440, Math.max(0, Math.trunc(tts.idleStopMinutes)))
-    if (typeof tts.keepWarm === 'boolean')
-      config.tts.keepWarm = tts.keepWarm
   }
   if (source.factorio && typeof source.factorio === 'object') {
     const factorio = source.factorio
@@ -1281,6 +1278,16 @@ export function apply(ctx, rawConfig) {
   /** Process this bridge started, so an operator's own server is never stopped. */
   let ttsChild = null
   let ttsLastUse = Date.now()
+
+  /**
+   * A stop from the panel holds for the rest of this DSH run.
+   *
+   * The boot warm, the per-request `ensureTts` and the connect warm all spawn the
+   * service whenever the socket is refused, so a deliberate stop came back within
+   * seconds. The flag clears only on the panel's start button or on the next DSH
+   * start, which is why a stopped backend stays stopped.
+   */
+  let speechStopRequested = false
   const waitTts = async (deadline) => {
     for (;;) {
       const health = await speech.health()
@@ -1331,6 +1338,8 @@ export function apply(ctx, rawConfig) {
     ttsLastUse = Date.now()
     const health = await speech.health()
     if (!health?.enabled || health.reachable)
+      return health
+    if (speechStopRequested)
       return health
     const command = ttsStartCommand()
     // Recognition and synthesis share one process, so an empty synthesizer
@@ -1405,6 +1414,8 @@ export function apply(ctx, rawConfig) {
     const health = await asr.health()
     if (!health.enabled || health.reachable)
       return health
+    if (speechStopRequested)
+      return health
     // The socket answered `ready: false`, so the weights are loading: wait it out.
     // A probe that timed out must fall through instead, or a busy service turns
     // every utterance into a twenty-second stall.
@@ -1457,6 +1468,8 @@ export function apply(ctx, rawConfig) {
    * `ensureAsr` keeps a polling client from spawning a second copy.
    */
   const warmAsrOnConnect = () => {
+    if (speechStopRequested)
+      return
     if ((config.asr.backend ?? 'funasr') === 'off' || String(config.asr.startCommand ?? '').trim() === '')
       return
     asr.health().then((health) => {
@@ -1696,7 +1709,7 @@ export function apply(ctx, rawConfig) {
   mount(`${ROUTE_BASE}/panel/tts`, async (req, res) => {
     if (req.method !== 'GET')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
-    sendJson(res, 200, { ok: true, tts: await speech.health(), config: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, textLang: config.tts.textLang, keepWarm: config.tts.keepWarm !== false } })
+    sendJson(res, 200, { ok: true, tts: await speech.health(), config: { backend: config.tts.backend, baseUrl: config.tts.baseUrl, textLang: config.tts.textLang } })
   })
 
   // OpenAI-compatible surface: any OpenAI client reaches the Harness model
@@ -1972,6 +1985,8 @@ export function apply(ctx, rawConfig) {
     if (req.method !== 'POST')
       return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
     const stopped = await stopTts(true)
+    if (stopped)
+      speechStopRequested = true
     sendJson(res, 200, { ok: true, stopped, tts: await speech.health() })
   })
 
@@ -1987,6 +2002,7 @@ export function apply(ctx, rawConfig) {
     }
     if (typeof body?.command === 'string')
       saved = saveState(config, { ...saved, ttsStart: body.command.trim() })
+    speechStopRequested = false
     const health = await ensureTts()
     sendJson(res, 200, { ok: true, command: ttsStartCommand(), tts: health })
   })
@@ -2592,9 +2608,9 @@ export function apply(ctx, rawConfig) {
   // A synthesizer launcher is not the only way to bring speech up. This machine
   // runs one python process that serves both ports, so `tts.startCommand` is empty
   // and `asr.startCommand` is the launcher; `ensureTts` already falls back that way.
-  // Gating the warm-up on the synthesizer command alone left both the boot warm-up
-  // and the keep-warm beat switched off, which is why a cold first sentence stayed
-  // at 9.3 s on a machine that has the fast path available.
+  // Gating the warm-up on the synthesizer command alone left the boot warm-up off,
+  // which is why a cold first sentence stayed at 9.3 s on a machine that has the
+  // fast path available.
   const speechLauncher = () => ttsStartCommand() !== '' || String(config.asr?.startCommand ?? '').trim() !== ''
 
   // Synthesis is the longer of the two cold starts, and its cost lands right
@@ -2617,36 +2633,9 @@ export function apply(ctx, rawConfig) {
     }, 4000).unref?.()
   }
 
-  // The card cools down while the player is quiet, and a cold sentence is the one
-  // she is asked to speak first. Measured on this machine: a short sentence costs
-  // 1.3-2.9 s when the backend saw traffic within a few minutes, and 9.3 s after
-  // roughly half an hour of silence. A beat every few minutes keeps her answers
-  // at the fast number, and `warm` skips the beat when the pet already spoke.
-  if (speechLauncher() && config.tts.backend !== 'off' && config.tts.keepWarm !== false) {
-    const intervalMs = Number(process.env.AIRI_BRIDGE_KEEP_WARM_MS ?? '') || 180000
-    const beat = setInterval(async () => {
-      try {
-        const health = await speech.health()
-        if (!health?.reachable)
-          return
-        // The beat counts as use: an idle stop that fires 15 minutes in would
-        // freeze the backend the beat exists to keep warm, and the next sentence
-        // would pay a full service start instead of a cold cache. Turning
-        // `keepWarm` off, or dropping `idleStopMinutes` to a smaller number,
-        // gives the card back to the machine.
-        ttsLastUse = Date.now()
-        await speech.warm()
-      }
-      catch (error) {
-        log(`[airi-bridge] speech keep-warm beat failed: ${error?.message ?? error}`)
-      }
-    }, intervalMs)
-    beat.unref?.()
-    // The effect body runs when it is registered, so the disposer must be returned
-    // from it. Written as `ctx.effect(() => clearInterval(beat))` this cleared the
-    // timer the moment it started, and the beat never fired even once.
-    ctx.effect(() => () => clearInterval(beat), 'airi-bridge: speech keep-warm')
-  }
+  // No keep-warm beat: the backend starts once with DSH and then lives with
+  // whatever the operator decides. A three-minute beat held the card busy, reset
+  // the idle stop, and put back a service that had been stopped from the panel.
 
   ctx.effect(() => () => {
     try {
