@@ -18,7 +18,8 @@ goto pickport
 :launch
 rem A heap cap on --js-flags stalls the main process, so do not pass one.
 set "ELECTRON_RUN_AS_NODE="
-start "" "%ELECTRON%" "%ROOT%apps\stage-tamagotchi" --disable-gpu --no-sandbox --remote-debugging-port=%PORT%
+rem The GPU draws a Live2D pet; --disable-gpu rasterised every frame on the CPU and pinned a core.
+start "" "%ELECTRON%" "%ROOT%apps\stage-tamagotchi" --no-sandbox --remote-debugging-port=%PORT%
 echo Started on debug port %PORT%. Close the pet window to stop it.
 exit /b 0
 

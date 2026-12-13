@@ -32,7 +32,10 @@ const live2dForceAutoBlinkEnabled = useVersionedLocalStorageManualReset<boolean>
 })
 const live2dExpressionEnabled = useModelScopedLocalStorageManualReset<boolean>('live2d', 'settings/live2d/expression-enabled', false)
 const live2dShadowEnabled = useModelScopedLocalStorageManualReset<boolean>('live2d', 'settings/live2d/shadow-enabled', true)
-const live2dMaxFps = useLocalStorageManualReset<number>('settings/live2d/max-fps', 0)
+// 30 rather than unlimited: a desk pet is idle almost all the time, and an uncapped ticker redraws her 60 times a
+// second in the background. The panel can raise this per model; measured on this host, 30 halves the pet's CPU.
+const live2dMaxFps = useLocalStorageManualReset<number>('settings/live2d/max-fps', 30)
+// Scale 2 keeps the model crisp on a high-DPI screen; the frame cap is what bounds the cost, not the pixel count.
 const live2dRenderScale = useLocalStorageManualReset<number>('settings/live2d/render-scale', 2)
 
 function resetState() {

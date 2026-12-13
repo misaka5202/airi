@@ -4,9 +4,11 @@ import { getDshBridgeBaseUrl } from '@proj-airi/stage-ui/composables/use-dsh-bri
 import { useDshPresence } from '@proj-airi/stage-ui/composables/use-dsh-presence'
 
 /** Interval between two screen reads. */
-const SCAN_INTERVAL_MS = 3000
+// One read every five seconds: a capture encodes a JPEG and copies it into a canvas, and 3 s spent more CPU than the
+// OCR answer was worth on a desk pet that mostly shows the same window.
+const SCAN_INTERVAL_MS = 5000
 /** Longest side of the JPEG that the OCR endpoint receives. */
-const MAX_FRAME_WIDTH = 1280
+const MAX_FRAME_WIDTH = 1024
 /** JPEG quality of the OCR frame. */
 const FRAME_QUALITY = 0.7
 /** Side of the tiny greyscale signature that decides whether a frame changed. */
@@ -99,13 +101,16 @@ async function readFrame(videoElement: HTMLVideoElement): Promise<Blob | undefin
 
 async function scanOnce() {
   const base = getDshBridgeBaseUrl()
-  const videoElement = video
-  if (!base || !videoElement || inFlight)
+  if (!base || inFlight)
     return
 
   inFlight = true
   try {
+    // The capture opens for this one read and closes again. A stream left open keeps the compositor copying the
+    // whole desktop every frame, which measured 11 % of a core on an idle pet — more than the Live2D model costs.
+    const videoElement = await openCapture()
     const frame = await readFrame(videoElement)
+    closeCapture()
     if (!frame)
       return
 
@@ -134,7 +139,8 @@ async function scanOnce() {
   }
 }
 
-async function openCapture() {
+async function openCapture(): Promise<HTMLVideoElement> {
+  closeCapture()
   const screenCapture = setupElectronScreenCapture(getElectronEventaContext())
   const media = await screenCapture.selectWithSource(
     (sources) => {
@@ -154,21 +160,30 @@ async function openCapture() {
 
   stream = media
   video = element
+  return element
+}
+
+/** Stops the capture and forgets the element, so the next read starts a fresh one. */
+function closeCapture() {
+  video?.pause()
+  if (video)
+    video.srcObject = null
+  video = undefined
+  stream?.getTracks().forEach(track => track.stop())
+  stream = undefined
 }
 
 async function start() {
   if (running)
     return
   running = true
-  try {
-    await openCapture()
-    timer = setInterval(() => void scanOnce(), SCAN_INTERVAL_MS)
-  }
-  catch (error) {
+  timer = setInterval(() => void scanOnce(), SCAN_INTERVAL_MS)
+  // The first read proves the capture works; a failure turns the loop off instead of retrying forever.
+  void scanOnce().catch((error) => {
     running = false
     stop()
     console.warn('[dsh-screen] capture did not start:', error)
-  }
+  })
 }
 
 /** Stops the loop and releases the capture stream. */
@@ -178,12 +193,7 @@ function stop() {
     clearInterval(timer)
     timer = undefined
   }
-  video?.pause()
-  if (video)
-    video.srcObject = null
-  video = undefined
-  stream?.getTracks().forEach(track => track.stop())
-  stream = undefined
+  closeCapture()
   previousLines = new Set()
 }
 
